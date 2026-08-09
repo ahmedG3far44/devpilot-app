@@ -237,6 +237,54 @@ export interface DeployBodyType {
     port?: number;
     package_manager?: string;
     command?: string;
+    machine_id?: string;
+}
+
+// ============================================================================
+// MACHINE (VPS) TYPES
+// ============================================================================
+
+export type MachineStatus = "not_prepared" | "preparing" | "ready" | "failed";
+
+export type MachineAuthMethod = "password" | "private_key";
+
+export interface MachineResources {
+    cpus?: number;
+    ram_mb?: number;
+    storage_mb?: number;
+    info?: {
+        hostname?: string;
+        os?: string;
+        cpu?: { model?: string; cores?: number };
+        ram?: { total?: string; available?: string };
+        storage?: { total?: string; available?: string };
+        software?: { node?: string; npm?: string; pm2?: string; nginx?: string };
+        checkedAt?: string;
+    };
+}
+
+export interface Machine {
+    _id: string;
+    name: string;
+    host: string;
+    ssh_user: string;
+    ssh_port: number;
+    auth_method: MachineAuthMethod;
+    status: MachineStatus;
+    resources?: MachineResources;
+    is_platform?: boolean;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
+export interface CreateMachineBody {
+    name: string;
+    host: string;
+    ssh_user: string;
+    ssh_port: number;
+    auth_method: MachineAuthMethod;
+    password?: string;
+    private_key?: string;
 }
 
 export interface Author {
@@ -341,6 +389,20 @@ export interface DeployContextType {
     handleDeploy: (data: DeployBodyType) => Promise<void>;
     deploymentResult: DeploymentResult | null;
     resetDeploy: () => void;
+}
+
+export interface MachinesContextType {
+    machines: Machine[];
+    loading: boolean;
+    error: string | null;
+    fetchMachines: () => Promise<void>;
+    addMachine: (data: CreateMachineBody) => Promise<Machine>;
+    testMachine: (id: string) => Promise<void>;
+    prepareMachine: (
+        id: string,
+        onLog: (line: string) => void,
+    ) => Promise<{ success: boolean }>;
+    deleteMachine: (id: string) => Promise<void>;
 }
 
 // ============================================================================

@@ -8,6 +8,7 @@ const env = {
   DATABASE_URL:
     process.env.DATABASE_URL || "mongodb://localhost:27017/devpilot",
   JWT_SECRET: process.env.JWT_SECRET,
+  MACHINE_SECRET: process.env.MACHINE_SECRET,
   EC2_HOST_IP: process.env.EC2_HOST_IP || process.env.EC2_HOST,
   EC2_USER: process.env.EC2_USER,
   EC2_SSH_PORT: process.env.EC2_SSH_PORT,

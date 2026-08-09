@@ -1,97 +1,46 @@
-import { readFileSync } from "fs";
-import { Client } from "ssh2";
 import { Response } from "express";
 import { deploySchema } from "../types/index";
 import { AuthRequest, RedeploySchema, SyncEnvSchema } from "../types";
 import { buildDeployCommand } from "../utils/generateCommand";
-import { getLastCommit, incrementVersion } from "../utils/getUser";
+import { getDbUserIdByGithubId, getLastCommit, incrementVersion } from "../utils/getUser";
 
 import env from "../config/env";
 import Project from "../models/Project";
 import Deployment from "../models/Deployment";
+import Machine, { IMachine } from "../models/Machine";
+import {
+  MachineSSHConfig,
+  execSSHCommand,
+  getMachineSSHConfig,
+  getMachineScriptsPath,
+} from "../utils/ssh";
 
-const HOST = env.EC2_HOST_IP;
-const SSH_PORT = env.EC2_SSH_PORT;
-const SSH_KEY = env.EC2_SSH_KEY;
-const SSH_KEY_CONTENT = SSH_KEY ? readFileSync(SSH_KEY, "utf8") : undefined;
-const USERNAME = env.EC2_USER;
 const DOMAIN = env.DOMAIN;
-
-const SCRIPTS_PATH = "/home/devpilot/scripts";
 
 const buildCleanupCommand = (
   projectName: string,
   projectType: string,
+  scriptsPath: string,
 ): string => {
-  return `cd ${SCRIPTS_PATH} && sudo ./clean.sh ${projectName} ${projectType}`;
+  return `cd ${scriptsPath} && sudo ./clean.sh ${projectName} ${projectType}`;
 };
 
-const executeSSHCommand = (
-  command: string,
-): Promise<{
-  code: number;
-  signal: string;
-  output: string;
-  error: string;
+const resolveMachineForProject = async (project: {
+  machine_id?: unknown;
+}): Promise<{
+  machine: IMachine | null;
+  config: MachineSSHConfig;
+  scriptsPath: string;
 }> => {
-  return new Promise((resolve, reject) => {
-    const conn = new Client();
-    let output = "";
-    let errorOutput = "";
-
-    const cleanup = () => {
-      conn.removeAllListeners();
-      conn.end();
-    };
-
-    conn.on("ready", () => {
-      conn.exec(command, (err, stream) => {
-        if (err) {
-          cleanup();
-          return reject(new Error(`SSH execution error: ${err.message}`));
-        }
-
-        stream.on("data", (chunk: Buffer) => {
-          const data = chunk.toString();
-          output += data;
-        });
-
-        stream.stderr.on("data", (chunk: Buffer) => {
-          const data = chunk.toString();
-          errorOutput += data;
-        });
-
-        stream.on("close", (code: number, signal: string) => {
-          cleanup();
-          resolve({ code, signal, output, error: errorOutput });
-        });
-
-        stream.on("error", (streamErr: Error) => {
-          cleanup();
-          reject(new Error(`Stream error: ${streamErr.message}`));
-        });
-      });
-    });
-
-    conn.on("error", (connErr: Error) => {
-      cleanup();
-      reject(new Error(`SSH connection error: ${connErr.message}`));
-    });
-
-    conn.on("timeout", () => {
-      cleanup();
-      reject(new Error("SSH connection timeout"));
-    });
-
-    conn.connect({
-      host: HOST,
-      username: USERNAME,
-      privateKey: SSH_KEY_CONTENT,
-      port: Number(SSH_PORT),
-      tryKeyboard: false,
-      readyTimeout: 30000,
-    });
-  });
+  let machine: IMachine | null = null;
+  if (project.machine_id) {
+    machine = await Machine.findById(project.machine_id).catch(() => null);
+  }
+  return {
+    machine,
+    config: getMachineSSHConfig(machine),
+    scriptsPath: getMachineScriptsPath(machine),
+  };
 };
 
 export const deployProject = async (req: AuthRequest, res: Response) => {
@@ -105,6 +54,30 @@ export const deployProject = async (req: AuthRequest, res: Response) => {
   if (!data) {
     return res.status(400).json({ error: "Deployment data is required" });
   }
+
+  let targetMachine: IMachine | null = null;
+
+  if (data.machine_id) {
+    targetMachine = await Machine.findById(data.machine_id);
+    if (!targetMachine) {
+      return res.status(404).json({ error: "Machine not found" });
+    }
+    const dbUserId = await getDbUserIdByGithubId(user?.id);
+    if (
+      !targetMachine.is_platform &&
+      String(targetMachine.user) !== String(dbUserId)
+    ) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    if (targetMachine.status !== "ready") {
+      return res.status(400).json({
+        error: `Machine is not ready (status: ${targetMachine.status}). Prepare it before deploying.`,
+      });
+    }
+  }
+
+  const machineConfig = getMachineSSHConfig(targetMachine);
+  const scriptsPath = getMachineScriptsPath(targetMachine);
 
   const isServer = ["express", "nest", "next"];
   const serverTypes = ["next", "express", "nest"];
@@ -131,134 +104,112 @@ export const deployProject = async (req: AuthRequest, res: Response) => {
     environments: data?.environments,
   });
 
-  //   console.log(command);
-
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.setHeader("Transfer-Encoding", "chunked");
   res.setHeader("X-Accel-Buffering", "no");
   res.setHeader("Cache-Control", "no-cache");
   res.flushHeaders();
-  const conn = new Client();
-  conn
-    .on("ready", () => {
-      res.write("Connected to server...\n");
-      conn.exec(`cd /home/devpilot/scripts/ && ${command};`, (err, stream) => {
-        if (err) {
-          res.write("ERR: " + err.message + "\n");
-          res.write("DEPLOY_STATUS:FAILED\n");
-          res.end();
-          conn.end();
-          return;
-        }
-        stream
-          .on("data", (chunk: Buffer) => {
-            res.write(`${chunk.toString()}\n`);
-          })
-          .stderr.on("data", (chunk: Buffer) => {
-            res.write(`ERR: ${chunk.toString()}\n`);
-          });
 
-        stream.on("close", async (code: number, signal: string) => {
-          res.write(`Command finished (exit=${code}, signal=${signal})\n`);
+  try {
+    res.write("Connected to server...\n");
+    const result = await execSSHCommand(
+      machineConfig,
+      `cd ${scriptsPath} && ${command};`,
+      (chunk) => res.write(chunk),
+    );
 
-          // Only persist project data when the deployment actually succeeded
-          if (code !== 0) {
-            res.write(`\nDEPLOY_STATUS:FAILED\n`);
-            conn.end();
-            res.end();
-            return;
-          }
+    res.write(`\nCommand finished (exit=${result.code}, signal=${result.signal})\n`);
 
-          try {
-            const {
-              name,
-              repo,
-              type,
-              package_manager,
-              main_dir,
-              run_script,
-              typescript,
-              build_script,
-            } = data;
-
-            const project = {
-              name: name.toLowerCase().trim(),
-              clone_url: repo.toLowerCase().trim(),
-              run_script: run_script?.toLowerCase().trim(),
-              build_script: build_script?.toLowerCase().trim(),
-              port: assignedPort,
-              main_dir: main_dir?.toLowerCase().trim(),
-              type: type.toLowerCase().trim(),
-              typescript,
-              is_deployed: true,
-              environments: data.environments,
-              status: "active",
-              username: user?.username,
-              production_url:
-                type === "express" || type === "nest"
-                  ? `https://api.${data.name.toLowerCase().trim()}.${DOMAIN}`
-                  : `https://${data.name.toLowerCase().trim()}.${DOMAIN}`,
-              command,
-              package_manager,
-            };
-
-            let savedProject = await Project.findOne({ name: data.name });
-
-            if (!savedProject) {
-              savedProject = await Project.create(project);
-            } else {
-              savedProject = await Project.findOneAndUpdate(
-                {
-                  name: data.name,
-                },
-                project,
-                { new: true },
-              );
-            }
-
-            const lastCommit = await getLastCommit(
-              token,
-              data.name,
-              user?.username as string,
-            );
-
-            const version = incrementVersion(
-              savedProject?.version || "1.0.0",
-              "patch",
-              true,
-            );
-
-            await Deployment.create({
-              project_name: data.name,
-              version: version,
-              status: "success",
-              last_commit: lastCommit,
-            });
-            res.write(`\nDEPLOY_STATUS:SUCCESS\n`);
-            res.write(`PROJECT_ID:${savedProject?.id}\n`);
-          } catch (dbErr) {
-            console.error("DB save error:", dbErr);
-            res.write("\nERR: Failed to save deployment to database\n");
-            res.write("DEPLOY_STATUS:DB_ERROR\n");
-          }
-
-          conn.end();
-          res.end();
-        });
-      });
-    })
-    .on("error", (err) => {
-      res.write("SSH error: " + err.message + "\n");
-      res.write("DEPLOY_STATUS:SSH_ERROR\n");
+    // Only persist project data when the deployment actually succeeded
+    if (result.code !== 0) {
+      res.write(`\nDEPLOY_STATUS:FAILED\n`);
       res.end();
-    })
-    .connect({
-      host: HOST,
-      username: USERNAME,
-      port: Number(SSH_PORT),
-      privateKey: SSH_KEY_CONTENT,
-      tryKeyboard: false,
-    });
+      return;
+    }
+
+    try {
+      const {
+        name,
+        repo,
+        type,
+        package_manager,
+        main_dir,
+        run_script,
+        typescript,
+        build_script,
+      } = data;
+
+      const project = {
+        name: name.toLowerCase().trim(),
+        clone_url: repo.toLowerCase().trim(),
+        run_script: run_script?.toLowerCase().trim(),
+        build_script: build_script?.toLowerCase().trim(),
+        port: assignedPort,
+        main_dir: main_dir?.toLowerCase().trim(),
+        type: type.toLowerCase().trim(),
+        typescript,
+        is_deployed: true,
+        environments: data.environments,
+        status: "active",
+        username: user?.username,
+        production_url:
+          type === "express" || type === "nest"
+            ? `https://api.${name.toLowerCase().trim()}.${DOMAIN}`
+            : `https://${name.toLowerCase().trim()}.${DOMAIN}`,
+        command,
+        package_manager,
+        machine_id: targetMachine?._id,
+        machine_name: targetMachine?.name ?? "Our VPS",
+      };
+
+      let savedProject = await Project.findOne({ name: data.name });
+
+      if (!savedProject) {
+        savedProject = await Project.create(project);
+      } else {
+        savedProject = await Project.findOneAndUpdate(
+          {
+            name: data.name,
+          },
+          project,
+          { new: true },
+        );
+      }
+
+      const lastCommit = await getLastCommit(
+        token,
+        data.name,
+        user?.username as string,
+      );
+
+      const version = incrementVersion(
+        savedProject?.version || "1.0.0",
+        "patch",
+        true,
+      );
+
+      await Deployment.create({
+        project_name: data.name,
+        version: version,
+        status: "success",
+        last_commit: lastCommit,
+      });
+      res.write(`\nDEPLOY_STATUS:SUCCESS\n`);
+      res.write(`PROJECT_ID:${savedProject?.id}\n`);
+    } catch (dbErr) {
+      console.error("DB save error:", dbErr);
+      res.write("\nERR: Failed to save deployment to database\n");
+      res.write("DEPLOY_STATUS:DB_ERROR\n");
+    }
+
+    res.end();
+  } catch (error) {
+    res.write(
+      `\nSSH error: ${error instanceof Error ? error.message : "Unknown error"}\n`,
+    );
+    res.write("DEPLOY_STATUS:SSH_ERROR\n");
+    res.end();
+  }
 };
 
 export const getDeployments = async (
@@ -397,8 +348,10 @@ export const reDeployProject = async (
 
     const projectName = project.name.toLowerCase().trim();
 
+    const { config, scriptsPath } = await resolveMachineForProject(project);
+
     const command = [
-      `bash ${SCRIPTS_PATH}/redeploy.sh`,
+      `bash ${scriptsPath}/redeploy.sh`,
       `--project ${shq(projectName)}`,
       `--type ${shq(project.type)}`,
       `--branch ${shq(branch)}`,
@@ -421,102 +374,79 @@ export const reDeployProject = async (
 
     res.write("Starting redeploy...\n");
 
-    const conn = new Client();
-    conn
-      .on("ready", () => {
-        conn.exec(command, (err, stream) => {
-          if (err) {
-            res.write("ERR: " + err.message + "\n");
-            res.write("DEPLOY_STATUS:FAILED\n");
-            res.end();
-            conn.end();
-            return;
-          }
-          stream
-            .on("data", (chunk: Buffer) => {
-              res.write(chunk.toString());
-            })
-            .stderr.on("data", (chunk: Buffer) => {
-              res.write(`ERR: ${chunk.toString()}`);
-            });
+    const result = await execSSHCommand(config, command, (chunk) =>
+      res.write(chunk),
+    );
 
-          stream.on("close", async (code: number, signal: string) => {
-            res.write(`\nCommand finished (exit=${code}, signal=${signal})\n`);
+    res.write(
+      `\nCommand finished (exit=${result.code}, signal=${result.signal})\n`,
+    );
 
-            // Only persist project/deployment data when the redeploy succeeded
-            if (code !== 0) {
-              res.write(`\nDEPLOY_STATUS:FAILED\n`);
-              conn.end();
-              res.end();
-              return;
-            }
+    // Only persist project/deployment data when the redeploy succeeded
+    if (result.code !== 0) {
+      res.write(`\nDEPLOY_STATUS:FAILED\n`);
+      res.end();
+      return;
+    }
 
-            try {
-              const version = incrementVersion(
-                project.version || "1.0.0",
-                "patch",
-                true,
-              );
+    try {
+      const version = incrementVersion(
+        project.version || "1.0.0",
+        "patch",
+        true,
+      );
 
-              await Project.updateOne(
-                { _id: project_id },
-                {
-                  branch,
-                  package_manager: packageManager,
-                  main_dir: mainDir,
-                  run_script: runScript,
-                  build_script: buildScript,
-                  typescript,
-                  environments,
-                  port: project.port,
-                  version,
-                  status: "active",
-                },
-              );
+      await Project.updateOne(
+        { _id: project_id },
+        {
+          branch,
+          package_manager: packageManager,
+          main_dir: mainDir,
+          run_script: runScript,
+          build_script: buildScript,
+          typescript,
+          environments,
+          port: project.port,
+          version,
+          status: "active",
+        },
+      );
 
-              const lastCommit = token
-                ? await getLastCommit(
-                    token,
-                    project.name,
-                    user.username,
-                  ).catch(() => null)
-                : null;
+      const lastCommit = token
+        ? await getLastCommit(
+            token,
+            project.name,
+            user.username,
+          ).catch(() => null)
+        : null;
 
-              await Deployment.create({
-                project_name: project.name,
-                version,
-                status: "success",
-                last_commit: lastCommit,
-              });
-
-              res.write(`\nDEPLOY_STATUS:SUCCESS\n`);
-              res.write(`PROJECT_ID:${project_id}\n`);
-              res.write(`VERSION:${version}\n`);
-            } catch (dbErr) {
-              console.error("DB save error:", dbErr);
-              res.write("\nERR: Failed to save deployment to database\n");
-              res.write("DEPLOY_STATUS:DB_ERROR\n");
-            }
-
-            conn.end();
-            res.end();
-          });
-        });
-      })
-      .on("error", (err) => {
-        res.write("SSH error: " + err.message + "\n");
-        res.write("DEPLOY_STATUS:SSH_ERROR\n");
-        res.end();
-      })
-      .connect({
-        host: HOST,
-        username: USERNAME,
-        port: Number(SSH_PORT),
-        privateKey: SSH_KEY_CONTENT,
-        tryKeyboard: false,
+      await Deployment.create({
+        project_name: project.name,
+        version,
+        status: "success",
+        last_commit: lastCommit,
       });
+
+      res.write(`\nDEPLOY_STATUS:SUCCESS\n`);
+      res.write(`PROJECT_ID:${project_id}\n`);
+      res.write(`VERSION:${version}\n`);
+    } catch (dbErr) {
+      console.error("DB save error:", dbErr);
+      res.write("\nERR: Failed to save deployment to database\n");
+      res.write("DEPLOY_STATUS:DB_ERROR\n");
+    }
+
+    res.end();
   } catch (error) {
     console.error("Redeploy error:", error);
+    if (res.headersSent) {
+      res.write(
+        `\nERR: ${error instanceof Error ? error.message : "Unknown error"}\n`,
+      );
+      res.write("DEPLOY_STATUS:SSH_ERROR\n");
+      res.end();
+      return;
+    }
     res.status(500).json({
       error: "Failed to redeploy",
       details: error instanceof Error ? error.message : "Unknown error",
@@ -553,12 +483,19 @@ export const deleteProject = async (
       return;
     }
 
-    // 4. Build cleanup command
-    const command = buildCleanupCommand(project.name, project.type);
+    // 4. Resolve machine target
+    const { config, scriptsPath } = await resolveMachineForProject(project);
 
-    // 5. Execute SSH cleanup command (best-effort — don't block deletion if SSH fails)
+    // 5. Build cleanup command
+    const command = buildCleanupCommand(
+      project.name,
+      project.type,
+      scriptsPath,
+    );
+
+    // 6. Execute SSH cleanup command (best-effort — don't block deletion if SSH fails)
     try {
-      const result = await executeSSHCommand(command);
+      const result = await execSSHCommand(config, command);
 
       if (result.code !== 0) {
         console.warn(
@@ -571,7 +508,7 @@ export const deleteProject = async (
       );
     }
 
-    // 6. Delete deployments
+    // 7. Delete deployments
     const deletedDeployments = await Deployment.deleteMany({
       project_name: project.name,
     });
@@ -608,10 +545,6 @@ export const startProject = async (
   try {
     const userId = req.user?.id;
 
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.setHeader("Transfer-Encoding", "chunked");
-    res.flushHeaders();
-
     if (!userId) {
       res.status(401).json({ error: "Unauthorized: User not authenticated" });
       return;
@@ -633,61 +566,29 @@ export const startProject = async (
       return;
     }
 
+    const { config } = await resolveMachineForProject(project);
+
     const startCommand = `cd /var/www/${project.name.toLowerCase()}
 pm2 start ${
       project?.package_manager?.toLowerCase() || "npm"
     } --name "api.${project.name.toLowerCase()}" -- "${project.run_script}"`;
 
-    const conn = new Client();
+    const result = await execSSHCommand(config, startCommand);
 
-    conn
-      .on("ready", () => {
-        conn.exec(startCommand, (err, stream) => {
-          if (err) {
-            console.error("Error executing command:", err);
-            return;
-          }
-          stream
-            .on("data", (chunk: Buffer) => {
-              console.log(chunk.toString());
-              res.write(chunk.toString());
-            })
-            .stderr.on("data", (chunk: Buffer) => {
-              console.error(chunk.toString());
-            });
-          stream.on("close", async (code: number, signal: string) => {
-            if (code === 0) {
-              project.status = "active";
-              await project.save();
-              res.status(200).json({
-                success: true,
-                message: "Project started successfully",
-              });
-            } else {
-              res.status(500).json({
-                error: "Failed to start project",
-                details:
-                  "Command failed with code " + code + " and signal " + signal,
-              });
-            }
-          });
-        });
-      })
-      .connect({
-        host: HOST,
-        port: Number(SSH_PORT),
-        username: USERNAME,
-        privateKey: SSH_KEY_CONTENT,
+    if (result.code === 0) {
+      project.status = "active";
+      await project.save();
+      res.status(200).json({
+        success: true,
+        message: "Project started successfully",
       });
-
-    conn.on("error", (err) => {
-      console.error("Error executing command:", err);
-      res
-        .status(500)
-        .json({ error: "Failed to start project", details: err.message });
-    });
-
-    conn.end();
+    } else {
+      res.status(500).json({
+        error: "Failed to start project",
+        details:
+          "Command failed with code " + result.code + " and signal " + result.signal,
+      });
+    }
   } catch (error) {
     res.status(500).json({
       error: "Failed to start project",
@@ -724,55 +625,29 @@ export const stopProject = async (
       return;
     }
 
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.setHeader("Transfer-Encoding", "chunked");
-    res.flushHeaders();
+    const { config } = await resolveMachineForProject(project);
 
     const stopCommand = `cd /var/www/${project.name.toLowerCase()} && pm2 stop ${`api.${project.name.toLowerCase()}`}`;
 
-    const conn = new Client();
+    const result = await execSSHCommand(config, stopCommand);
 
-    conn
-      .on("ready", () => {
-        conn.exec(stopCommand, (err, stream) => {
-          if (err) {
-            console.error("Error executing command:", err);
-            return;
-          }
-          stream
-            .on("data", (chunk: Buffer) => {
-              console.log(chunk.toString());
-            })
-            .stderr.on("data", (chunk: Buffer) => {
-              console.error(chunk.toString());
-            });
-          stream.on("close", async (code: number, signal: string) => {
-            if (code === 0) {
-              project.status = "stopped";
-              await project.save();
-              res.status(200).json({
-                success: true,
-                message: "Project stopped successfully",
-              });
-            } else {
-              res.status(500).json({
-                error: "Failed to stop project",
-                details:
-                  "Command failed with code " + code + " and signal " + signal,
-              });
-            }
-          });
-        });
-      })
-      .connect({
-        host: HOST,
-        port: Number(SSH_PORT),
-        username: USERNAME,
-        privateKey: SSH_KEY_CONTENT,
+    if (result.code === 0) {
+      project.status = "stopped";
+      await project.save();
+      res.status(200).json({
+        success: true,
+        message: "Project stopped successfully",
       });
+    } else {
+      res.status(500).json({
+        error: "Failed to stop project",
+        details:
+          "Command failed with code " + result.code + " and signal " + result.signal,
+      });
+    }
   } catch (error) {
     res.status(500).json({
-      error: "Failed to fetch deployments",
+      error: "Failed to stop project",
       details: error instanceof Error ? error.message : "Unknown error",
     });
   }
@@ -801,56 +676,34 @@ export const syncProjectEnv = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ error: "Project not found" });
     }
 
+    const { config, scriptsPath } = await resolveMachineForProject(project);
+
     const envString = environments
       .map((env) => `${env.key}=${env.value}`)
       .join("\n");
 
-    const command = `bash ${SCRIPTS_PATH}/sync_env.sh "${
+    const command = `bash ${scriptsPath}/sync_env.sh "${
       envString
     }" ${project.name.toLowerCase()} "${
       project.main_dir ? project.main_dir : "./"
     }"`;
 
-    const conn = new Client();
+    const result = await execSSHCommand(config, command);
 
-    conn
-      .on("ready", () => {
-        conn.exec(command, (err, stream) => {
-          if (err) {
-            console.error("Error executing command:", err);
-            return;
-          }
-          stream
-            .on("data", (chunk: Buffer) => {
-              console.log(chunk.toString());
-            })
-            .stderr.on("data", (chunk: Buffer) => {
-              console.error(chunk.toString());
-            });
-          stream.on("close", async (code: number, signal: string) => {
-            if (code === 0) {
-              project.environments = environments;
-              await project.save();
-              res.status(200).json({
-                success: true,
-                message: "Environments synced successfully",
-              });
-            } else {
-              res.status(500).json({
-                error: "Failed to sync environments",
-                details:
-                  "Command failed with code " + code + " and signal " + signal,
-              });
-            }
-          });
-        });
-      })
-      .connect({
-        host: HOST,
-        port: Number(SSH_PORT),
-        username: USERNAME,
-        privateKey: SSH_KEY_CONTENT,
+    if (result.code === 0) {
+      project.environments = environments;
+      await project.save();
+      res.status(200).json({
+        success: true,
+        message: "Environments synced successfully",
       });
+    } else {
+      res.status(500).json({
+        error: "Failed to sync environments",
+        details:
+          "Command failed with code " + result.code + " and signal " + result.signal,
+      });
+    }
   } catch (error) {
     res.status(500).json({
       error: "Failed to sync environments",
@@ -883,10 +736,12 @@ export const streamDeploymentLogs = async (
       return;
     }
 
+    const { config } = await resolveMachineForProject(project);
+
     // Get latest deployment logs from remote server via SSH
     const logsCommand = `tail -n 100 /var/log/devpilot/${project.name.toLowerCase()}.log 2>/dev/null || echo "No logs available"`;
 
-    const result = await executeSSHCommand(logsCommand);
+    const result = await execSSHCommand(config, logsCommand);
     const logs = result.output.split("\n").filter((line) => line.trim());
 
     for (const line of logs.slice(-50)) {
@@ -919,10 +774,12 @@ export const getProjectMetrics = async (
       return;
     }
 
+    const { config } = await resolveMachineForProject(project);
+
     // Get metrics via SSH (CPU, memory, uptime)
     const metricsCommand = `pm2 jlist | jq -r '.[] | select(.name == "api.${project.name.toLowerCase()}" // .name == "${project.name.toLowerCase()}") | {name: .name, cpu: .monit.cpu, memory: .monit.memory, uptime: .pm2_env.pm_uptime, status: .pm2_env.STATUS, restarts: .pm2_env.restart_time}' 2>/dev/null || echo '{}'`;
 
-    const result = await executeSSHCommand(metricsCommand);
+    const result = await execSSHCommand(config, metricsCommand);
 
     let metrics = {};
     try {

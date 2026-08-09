@@ -14,6 +14,7 @@ const DeploymentDetails = lazy(() => import("./pages/deployments-details"));
 const DeploymentProjectForm = lazy(
   () => import("./components/DeploymentProjectForm"),
 );
+const MachinesPage = lazy(() => import("./pages/machines"));
 const Login = lazy(() => import("./pages/login"));
 
 const PageLoader = () => (
@@ -39,6 +40,7 @@ const App = () => {
           <Route path="/" element={<ProtectedRoute />}>
             <Route path="user" element={<UserPage />} />
             <Route path="projects" element={<ProjectsPage />} />
+            <Route path="machines" element={<MachinesPage />} />
             <Route
               path="deploy/:repoName"
               element={<DeploymentProjectForm />}

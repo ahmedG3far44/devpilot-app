@@ -10,6 +10,7 @@ export const authMiddleware = async (
 ) => {
   try {
     const token = req.cookies?.session;
+    const github_token = req.cookies?.access_token;
 
     if (!token) {
       return res.status(401).json({ error: "Authentication required" });
@@ -27,6 +28,7 @@ export const authMiddleware = async (
       username: decoded.username,
       repos_url: decoded.repos_url,
       avatar_url: decoded.avatar_url,
+      github_token,
     };
 
     next();

@@ -8,6 +8,7 @@ import indexRouter from "./routes/index.route";
 import { errorHandler, notFoundHandler } from "./middlewares/errorHandler";
 import { requestLogger } from "./middlewares/requestLogger";
 import { connectDatabase } from "./config/db";
+import { seedPlatformMachine } from "./config/seed";
 
 dotenv.config();
 
@@ -55,6 +56,8 @@ app.use(errorHandler);
 const start = async () => {
   try {
     await connectDatabase();
+
+    await seedPlatformMachine();
 
     app.listen(Number(PORT), "0.0.0.0", () => {
       console.log(`🚀 Server running on port ${PORT}`);

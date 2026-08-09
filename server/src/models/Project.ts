@@ -30,6 +30,8 @@ export interface IProject extends Document {
     username: string;
     production_url: string;
     version?: string;
+    machine_id?: mongoose.Types.ObjectId;
+    machine_name?: string;
     created_at?: Date;
     updated_at?: Date;
 }
@@ -157,6 +159,15 @@ const ProjectSchema = new Schema<IProject>({
     production_url: {
         type: String,
         required: true,
+        trim: true
+    },
+    machine_id: {
+        type: Schema.Types.ObjectId,
+        ref: 'Machine'
+    },
+    machine_name: {
+        type: String,
+        default: 'Our VPS',
         trim: true
     }
 }, {timestamps: true});

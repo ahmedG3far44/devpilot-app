@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { ModeToggle } from "./mode-toggle";
 import { Link, useLocation } from "react-router-dom";
-import { FolderOpenDot, GitBranch } from "lucide-react";
+import { FolderOpenDot, GitBranch, Server } from "lucide-react";
 
 import { useAuth } from "@/context/auth/AuthContext";
 
@@ -22,6 +22,12 @@ const navigations = [
     path: "/projects",
     name: "Projects",
     icon: <FolderOpenDot size={18} />,
+  },
+  {
+    id: "3",
+    path: "/machines",
+    name: "Servers",
+    icon: <Server size={18} />,
   },
 ];
 

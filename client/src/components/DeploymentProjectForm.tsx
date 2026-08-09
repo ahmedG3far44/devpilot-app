@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import Seo from "./Seo";
-import { Navigate, useParams } from "react-router-dom";
+import { Navigate, Link, useParams } from "react-router-dom";
 import { useAuth } from "@/context/auth/AuthContext";
 import { useDeploy } from "@/context/deploy/DeployContext";
+import { useMachines } from "@/context/machines/MachinesContext";
 import { Button } from "./ui/button";
 import {
   Select,
@@ -139,6 +140,12 @@ const DeploymentProjectForm = () => {
   const { repoName } = useParams();
   const { handleDeploy, isDeploying, logs, deploymentResult, resetDeploy } =
     useDeploy();
+  const { machines, fetchMachines } = useMachines();
+
+  const [machineId, setMachineId] = useState<string>("platform");
+  const readyMachines = machines.filter(
+    (m) => !m.is_platform && m.status === "ready",
+  );
 
   const [projects, setProjectsList] = useState<ProjectData[]>([]);
   const [envInputMode, setEnvInputMode] = useState<"individual" | "bulk">(
@@ -208,6 +215,7 @@ const DeploymentProjectForm = () => {
     setEnvInputMode("individual");
     setFormData(initialFormData());
     getProjectsList();
+    fetchMachines();
   }, [repoName]);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -483,6 +491,7 @@ const DeploymentProjectForm = () => {
         main_dir: formData.main_dir.toLowerCase().trim(),
         package_manager: formData.package_manager.toLowerCase().trim(),
         environments: formData.environments,
+        machine_id: machineId === "platform" ? undefined : machineId,
       };
 
       console.log(deployPayload);
@@ -616,6 +625,48 @@ const DeploymentProjectForm = () => {
           </div>
 
           <div className="space-y-6 pt-4 border-t border-muted">
+            <div className="rounded-lg border p-4">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-sm font-semibold flex items-center gap-2">
+                  <Info size={16} className="flex-shrink-0 text-blue-500" />
+                  Deploy Target
+                </h2>
+                <Link
+                  to="/machines"
+                  className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  Manage servers
+                </Link>
+              </div>
+              <Select
+                value={machineId}
+                onValueChange={(value) => setMachineId(value)}
+                disabled={isDeploying}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Select deploy target" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="platform">
+                    Our VPS (Recommended) — DevPilot infrastructure
+                  </SelectItem>
+                  {readyMachines.map((machine) => (
+                    <SelectItem key={machine._id} value={machine._id}>
+                      {machine.name} ({machine.host})
+                    </SelectItem>
+                  ))}
+                  {machines.filter(
+                    (m) => !m.is_platform && m.status !== "ready",
+                  ).length > 0 && (
+                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                      Non-ready machines are not available. Prepare them from
+                      the Servers page.
+                    </div>
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+
             <div>
               <label className="block text-sm sm:text-base font-semibold  mb-3">
                 Project Type <span className="text-red-500">*</span>
