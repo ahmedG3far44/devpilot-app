@@ -56,8 +56,9 @@ interface ProjectsPageProps {
 const ProjectsPage: React.FC<ProjectsPageProps> = ({ onActionClick }) => {
   const navigate = useNavigate();
   const [projects, setProjects] = useState<ProjectFormData[]>([]);
-  const [loading, setLoading] = useState<Boolean>(false);
+  const [loading, setLoading] = useState<boolean>(false);
   const [error, setErrors] = useState<string | null>(null);
+  const { stopServer } = useProject();
 
   const getDeployedProjectsList = async () => {
     try {
@@ -140,10 +141,6 @@ const ProjectsPage: React.FC<ProjectsPageProps> = ({ onActionClick }) => {
     );
   };
 
-  const {
-    stopServer,
-  } = useProject();
-
   const handleAction = async (action: string, projectId: string) => {
     if (onActionClick) {
       onActionClick(action, projectId);
@@ -183,9 +180,9 @@ const ProjectsPage: React.FC<ProjectsPageProps> = ({ onActionClick }) => {
 
         {/* Optional: Add action buttons */}
         <div className="flex gap-3">
-          <Link to="/user" className="cursor-pointer hover:opacity-65 duration-300  px-4 py-2 bg-muted text-foreground rounded-lg hover:bg-muted/80 transition-colors text-sm font-medium">
-            Import from GitHub
-          </Link>
+          <Button asChild variant="secondary">
+            <Link to="/user">Import from GitHub</Link>
+          </Button>
         </div>
       </div>
     );
@@ -195,7 +192,7 @@ const ProjectsPage: React.FC<ProjectsPageProps> = ({ onActionClick }) => {
     <div className="container mx-auto my-20 space-y-6">
       <Seo
         title="Deployed Projects"
-        description="Manage and monitor your deployed projects on DevPilot."
+        description="Manage and monitor your deployed projects on ProdPilot."
         canonicalPath="/projects"
         noindex
       />

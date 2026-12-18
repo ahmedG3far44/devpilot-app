@@ -23,13 +23,21 @@ app.use(cookieParser());
 app.use(
   cors({
     origin: ALLOWED_ORIGINS,
-    methods: ["POST", "GET", "PUT", "DELETE"],
+    methods: ["POST", "GET", "PUT", "PATCH", "DELETE"],
     allowedHeaders: ["Content-Type", "Authorization"],
     credentials: true,
   }),
 );
 
-app.use(express.json({ limit: "10mb" }));
+app.use(
+  express.json({
+    limit: "10mb",
+    verify: (req, _res, buf) => {
+      // Webhook signatures are computed over the exact bytes GitHub sends.
+      (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    },
+  }),
+);
 app.use(express.urlencoded({ extended: true }));
 
 app.use(requestLogger);
@@ -37,9 +45,9 @@ app.use(requestLogger);
 app.get("/", (req, res) => {
   res.status(200).send(
     `
-    <h1>DevPilot API</h1>
+    <h1>ProdPilot API</h1>
     <h2>Timestamp: ${new Date().toISOString()}</h2>
-    <p>Welcome to the DevPilot API.</p>
+    <p>Welcome to the ProdPilot API.</p>
     <p>Client: ${env.CLIENT_URL}</p>
     <p>Environment: ${env.NODE_ENV}</p>
   `,

@@ -1,13 +1,11 @@
 import { useEffect, useState, type FC, type PropsWithChildren } from "react";
 import { ProjectsContext } from "./ProjectsContext";
 import type { ProjectData, ProjectDetailsResponse } from "@/types";
-
-const BASE_URL = import.meta.env.VITE_BASE_URL as string;
+import { api } from "@/lib/api";
 
 const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjectsList] = useState<ProjectData[]>([]);
-  const [project] = useState<ProjectData | null>(null);
   const [logs] = useState<string[]>([]);
 
   const [loading, setLoading] = useState<boolean>(false);
@@ -15,25 +13,16 @@ const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  // const [updatingEnv, setUpdatingEnv] = useState(false);
 
   const getProjectsList = async () => {
     try {
       setLoading(true);
       setError(null);
-      const response = await fetch(`${BASE_URL}/project`, {
-        credentials: "include",
-      });
-      const results = await response.json();
+      const results = await api<{ data: ProjectData[] }>("/project");
       setProjectsList(results.data);
       return results.data;
     } catch (err) {
       setError((err as Error).message);
-      console.log(
-        (err as Error).name,
-        (err as Error).message,
-        (err as Error).stack
-      );
     } finally {
       setLoading(false);
     }
@@ -41,21 +30,13 @@ const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
 
   const getProjectDetailsById = async (projectId: string) => {
     try {
-      const response = await fetch(`${BASE_URL}/deployment/${projectId}`, {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-      });
-      const results: { data: ProjectDetailsResponse } = await response.json();
+      const results = await api<{ data: ProjectDetailsResponse }>(
+        `/deployment/${projectId}`,
+      );
       return results.data;
     } catch (err) {
-      console.log(
-        (err as Error).name,
-        (err as Error).message,
-        (err as Error).stack
-      );
+      setError((err as Error).message);
+      return undefined;
     }
   };
 
@@ -67,20 +48,10 @@ const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
     try {
       setStarting(true);
       setError(null);
-      const response = await fetch(`${BASE_URL}/project/${projectId}/start`, {
-        method: "POST",
-        credentials: "include",
-      });
-      const results = await response.json();
-
-      console.log(results.data);
+      await api(`/deployment/${projectId}/start`, { method: "POST" });
+      await getProjectsList();
     } catch (err) {
       setError((err as Error).message);
-      console.log(
-        (err as Error).name,
-        (err as Error).message,
-        (err as Error).stack
-      );
     } finally {
       setStarting(false);
     }
@@ -90,48 +61,23 @@ const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
     try {
       setStopping(true);
       setError(null);
-      const response = await fetch(`${BASE_URL}/project/${projectId}/stop`, {
-        method: "POST",
-        credentials: "include",
-      });
-      const results = await response.json();
-
-      console.log(results.data);  
+      await api(`/deployment/${projectId}/stop`, { method: "POST" });
+      await getProjectsList();
     } catch (err) {
       setError((err as Error).message);
-      console.log(
-        (err as Error).name,
-        (err as Error).message,
-        (err as Error).stack
-      );
     } finally {
       setStopping(false);
     }
   };
 
-
   const deleteProject = async (projectId: string) => {
     try {
       setDeleting(true);
       setError(null);
-      const response = await fetch(`${BASE_URL}/deployment/${projectId}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      const results = await response.json();
-
-      if (!results.success) {
-        throw new Error(results.error || "Failed to delete project");
-      }
-
-      console.log(results.data);
+      await api(`/deployment/${projectId}`, { method: "DELETE" });
+      setProjectsList((prev) => prev.filter((p) => p._id !== projectId));
     } catch (err) {
       setError((err as Error).message);
-      console.log(
-        (err as Error).name,
-        (err as Error).message,
-        (err as Error).stack
-      );
       throw err;
     } finally {
       setDeleting(false);
@@ -143,44 +89,13 @@ const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
       setRedeploying(true);
       setError(null);
       const response = await fetch(
-        `${BASE_URL}/project/${projectId}/redeploy`,
-        {
-          method: "POST",
-          credentials: "include",
-        }
+        `${import.meta.env.VITE_BASE_URL}/deployment/${projectId}/redeploy`,
+        { method: "POST", credentials: "include" },
       );
-      const results = await response.json();
-
-      console.log(results.data);
+      await response.text();
+      await getProjectsList();
     } catch (err) {
       setError((err as Error).message);
-      console.log(
-        (err as Error).name,
-        (err as Error).message,
-        (err as Error).stack
-      );
-    } finally {
-      setRedeploying(false);
-    }
-  };
-
-  const streamLogs = async (projectId: string) => {
-    try {
-      setRedeploying(true);
-      setError(null);
-      const response = await fetch(`${BASE_URL}/project/${projectId}/logs`, {
-        method: "POST",
-        credentials: "include",
-      });
-      const results = await response.json();
-      setProjectsList(results.data);
-    } catch (err) {
-      setError((err as Error).message);
-      console.log(
-        (err as Error).name,
-        (err as Error).message,
-        (err as Error).stack
-      );
     } finally {
       setRedeploying(false);
     }
@@ -190,9 +105,9 @@ const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
     <ProjectsContext.Provider
       value={{
         projects,
-        project,
+        project: null,
         getProjectsList,
-        setLogs: () => { },
+        setLogs: () => {},
         getProjectDetailsById,
         logs,
         redeploying,
@@ -204,7 +119,7 @@ const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
         deleteProject,
         startServer,
         stopServer,
-        streamLogs,
+        streamLogs: async () => {},
         error,
       }}
     >

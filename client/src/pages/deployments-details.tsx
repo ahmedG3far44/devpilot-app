@@ -19,6 +19,17 @@ import {
   ChevronUp,
   CalendarSyncIcon,
   ExternalLink,
+  Webhook,
+  Server,
+  Cpu,
+  Copy,
+  Check,
+  Eye,
+  EyeOff,
+  Activity,
+  History,
+  Timer,
+  Rocket,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,10 +65,18 @@ import type {
   DeploymentResult,
   DeploymentStatus,
   EnvVariable,
+  Machine,
   ProjectDetailsData,
   ProjectStatus,
 } from "@/types";
 import { useDeploymentLogs } from "@/hooks/useDeploymentLogs";
+import {
+  triggerLabel,
+  useProjectEvents,
+  type ActiveDeploymentInfo,
+  type ProjectActivityRecord,
+} from "@/hooks/useProjectEvents";
+import { api } from "@/lib/api";
 
 const BASE_URL = import.meta.env.VITE_BASE_URL as string;
 
@@ -68,11 +87,21 @@ export default function DeploymentDetails() {
     null,
   );
   const [deployments, setDeployments] = useState<Deployment[]>([]);
+  const [webhook, setWebhook] = useState<{
+    url: string;
+    secret: string;
+    auto_deploy: boolean;
+    branch: string;
+    verified?: boolean;
+    verified_at?: string | null;
+  } | null>(null);
+  const [machine, setMachine] = useState<Machine | null>(null);
   const navigate = useNavigate();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [showEnvDialog, setShowEnvDialog] = useState(false);
-  const [mustRedeploy, setMustRedeploy] = useState(false);
+  const [showRuntimeLogs, setShowRuntimeLogs] = useState(false);
+  const [, setMustRedeploy] = useState(false);
   const [envVariables, setEnvVariables] = useState<EnvVariable[]>([]);
   const [editedConfig, setEditedConfig] = useState<
     Partial<ProjectDetailsData> | null
@@ -91,11 +120,48 @@ export default function DeploymentDetails() {
       if (data) {
         setProjectData(data.project);
         setDeployments(data.deployments || []);
+        setWebhook(data.webhook ?? null);
+        setMachine(data.machine ?? null);
       }
     } catch (error) {
       console.error("Failed to fetch project details:", error);
     }
   }
+
+  const {
+    connected: eventsConnected,
+    activeDeployment,
+    liveLogs,
+    liveResult,
+    recentEvents,
+    bannerEvent,
+    dismissBanner,
+    clearLiveLogs,
+  } = useProjectEvents(projectId, fetchProjectDetails);
+
+  const isWebhookConfigured =
+    Boolean(webhook?.url && webhook?.secret) &&
+    (Boolean(webhook?.verified) ||
+      recentEvents.some((ev) => ev.type === "webhook_received"));
+  const canShowWebhookEventsCard =
+    Boolean(webhook?.auto_deploy) && isWebhookConfigured;
+
+  const isAnyRedeploying =
+    isRedeploying || Boolean(activeDeployment) || Boolean(projectData?.deploying);
+
+  const showingLocalRedeploy =
+    isRedeploying || redeployLogs.length > 0 || Boolean(redeployResult);
+  const showingBackgroundRedeploy =
+    !showingLocalRedeploy &&
+    (Boolean(activeDeployment) || liveLogs.length > 0 || Boolean(liveResult));
+
+  const displayedLogs = showingLocalRedeploy ? redeployLogs : liveLogs;
+  const displayedLogsDeploying = showingLocalRedeploy
+    ? isRedeploying
+    : Boolean(activeDeployment);
+  const displayedLogsResult = showingLocalRedeploy
+    ? redeployResult
+    : liveResult;
 
   const confirmDelete = async () => {
     try {
@@ -126,7 +192,7 @@ export default function DeploymentDetails() {
           },
           credentials: "include",
           body: JSON.stringify({
-            branch: "main",
+            branch: projectData.branch || "main",
             main_dir: editedConfig?.main_dir ?? projectData.main_dir,
             build_script:
               editedConfig?.build_script ?? projectData.build_script,
@@ -190,9 +256,11 @@ export default function DeploymentDetails() {
       }
 
       await fetchProjectDetails();
-    } catch (err: any) {
-      setRedeployResult({ status: "error", message: err.message });
-      setRedeployLogs((prev) => [...prev, `> Error: ${err.message}`]);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Redeploy request failed";
+      setRedeployResult({ status: "error", message });
+      setRedeployLogs((prev) => [...prev, `> Error: ${message}`]);
     } finally {
       setIsRedeploying(false);
     }
@@ -268,26 +336,39 @@ export default function DeploymentDetails() {
         setShowDeleteDialog={setShowDeleteDialog}
         setDeleteConfirmName={setDeleteConfirmName}
         setShowEnvDialog={setShowEnvDialog}
-        mustRedeploy={mustRedeploy}
-        isRedeploying={isRedeploying}
+        isRedeploying={isAnyRedeploying}
         onRedeploy={handleRedeploy}
         fetchProjectDetails={fetchProjectDetails}
+        canShowLogs={Boolean(canShowLogs())}
+        showRuntimeLogs={showRuntimeLogs}
+        onToggleLogs={() => setShowRuntimeLogs((prev) => !prev)}
       />
 
-      {(isRedeploying || redeployResult || redeployLogs.length > 0) && (
-        <div className="container mx-auto py-8">
+      <LiveActivityBanner
+        activeDeployment={activeDeployment}
+        bannerEvent={bannerEvent}
+        onDismiss={dismissBanner}
+      />
+
+      {(showingLocalRedeploy || showingBackgroundRedeploy) && (
+        <div className="container mx-auto pt-6">
           <DeploymentLogs
-            logs={redeployLogs}
-            isDeploying={isRedeploying}
+            logs={displayedLogs}
+            isDeploying={displayedLogsDeploying}
             projectName={projectData?.name}
-            result={redeployResult}
+            result={displayedLogsResult}
+            onReset={
+              showingBackgroundRedeploy && !activeDeployment
+                ? clearLiveLogs
+                : undefined
+            }
           />
         </div>
       )}
 
       <main className="container mx-auto py-8">
-        <div className="grid gap-6 lg:grid-cols-3">
-          <div className="lg:col-span-2 space-y-4">
+        <div className="grid gap-6 lg:grid-cols-3 lg:items-start">
+          <div className="lg:col-span-2 space-y-4 lg:sticky lg:top-20 lg:self-start">
             <DeploymentsInsights
               projectData={projectData}
               uptime={displayUptime}
@@ -297,8 +378,8 @@ export default function DeploymentDetails() {
 
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Clock className="h-5 w-5" />
+                <CardTitle className="flex items-center gap-2 text-sm font-medium">
+                  <Clock className="h-4 w-4" />
                   Deployment History
                 </CardTitle>
               </CardHeader>
@@ -310,7 +391,19 @@ export default function DeploymentDetails() {
               </CardContent>
             </Card>
 
-            {canShowLogs() && <RuntimeLogs projectId={projectId!} />}
+            {canShowWebhookEventsCard && (
+              <WebhookEventsCard
+                eventsConnected={eventsConnected}
+                recentEvents={recentEvents}
+              />
+            )}
+
+            {canShowLogs() && showRuntimeLogs && (
+              <RuntimeLogs
+                projectId={projectId!}
+                onHide={() => setShowRuntimeLogs(false)}
+              />
+            )}
           </div>
 
           <div className="space-y-6">
@@ -321,6 +414,12 @@ export default function DeploymentDetails() {
                 setMustRedeploy(true);
               }}
             />
+            <DeploymentAutomation
+              projectId={projectData._id}
+              initial={webhook}
+              onSaved={fetchProjectDetails}
+            />
+            <MachineCard machine={machine} />
             <EnvironmentVariables
               envVariables={envVariables}
               setEnvVariables={setEnvVariables}
@@ -403,60 +502,84 @@ function DeploymentsInsights({
   deploymentDuration: number;
   totalDeployments: number;
 }) {
+  const stats = [
+    {
+      label: "Uptime",
+      value: uptime,
+      hint: "Since initial deploy",
+      icon: Activity,
+      iconClass:
+        "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      valueClass: "text-emerald-600 dark:text-emerald-400",
+    },
+    {
+      label: "Last Updated",
+      value: formatTimestamp(new Date(projectData.updatedAt)),
+      hint: new Date(projectData.updatedAt).toLocaleDateString(),
+      icon: History,
+      iconClass:
+        "border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400",
+      valueClass: "text-foreground",
+    },
+    {
+      label: "Deploy Time",
+      value: formatDuration(deploymentDuration),
+      hint: "Latest build duration",
+      icon: Timer,
+      iconClass:
+        "border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+      valueClass: "text-foreground",
+    },
+    {
+      label: "Total Deploys",
+      value: String(totalDeployments),
+      hint: projectData.version ? `Current ${projectData.version}` : "All releases",
+      icon: Rocket,
+      iconClass:
+        "border-violet-500/25 bg-violet-500/10 text-violet-600 dark:text-violet-400",
+      valueClass: "text-foreground",
+    },
+  ];
+
   return (
-    <div className="grid gap-4 grid-cols-2 md:grid-cols-4">
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-medium text-muted-foreground">
-            Uptime
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold text-green-500">
-            {uptime === "N/A" ? uptime : (
-              <span className="tabular-nums">{uptime}</span>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-medium text-muted-foreground">
-            Last Updated
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold tabular-nums">
-            {formatTimestamp(new Date(projectData.updatedAt))}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-medium text-muted-foreground">
-            Deploy Time
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold tabular-nums">
-            {formatDuration(deploymentDuration)}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-medium text-muted-foreground">
-            Total Deploys
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold tabular-nums">{totalDeployments}</div>
-        </CardContent>
-      </Card>
-
+    <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
+      {stats.map((item) => {
+        const Icon = item.icon;
+        return (
+          <Card
+            key={item.label}
+            className="gap-3 py-4 transition-colors hover:border-foreground/15"
+          >
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 pb-0">
+              <CardTitle className="text-xs font-medium text-muted-foreground">
+                {item.label}
+              </CardTitle>
+              <span
+                className={cn(
+                  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border",
+                  item.iconClass,
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </span>
+            </CardHeader>
+            <CardContent className="px-4 pt-0">
+              <div
+                className={cn(
+                  "truncate text-xl font-semibold tracking-tight tabular-nums",
+                  item.valueClass,
+                )}
+                title={item.value}
+              >
+                {item.value}
+              </div>
+              <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                {item.hint}
+              </p>
+            </CardContent>
+          </Card>
+        );
+      })}
     </div>
   );
 }
@@ -470,6 +593,8 @@ const getStatusColor = (status: ProjectStatus | DeploymentStatus) => {
       return "bg-red-500/10 text-red-500 border-red-500/20";
     case "stopped":
       return "bg-gray-500/10 text-gray-500 border-gray-500/20";
+    case "pending":
+      return "bg-amber-500/10 text-amber-500 border-amber-500/20";
     default:
       return "";
   }
@@ -486,6 +611,7 @@ const PACKAGE_MANAGER_IMAGES: Record<string, string> = {
   npm: "/images/npm.svg",
   pnpm: "/images/pnpm.svg",
   yarn: "/images/yarn.svg",
+  bun: "/images/bun.svg",
 };
 
 const STATUS_BADGE_STYLES: Record<string, string> = {
@@ -618,15 +744,14 @@ function ProjectConfiguration({
           <p className="text-sm break-all text-muted-foreground">{projectData.clone_url}</p>
         </div>
         <Separator />
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <Label className="text-xs text-muted-foreground">Branch</Label>
-          <Input
-            value="main"
-            readOnly
-            className="cursor-not-allowed"
-            aria-readonly="true"
-            aria-label="Branch (locked to main)"
-          />
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2.5 py-1 font-mono text-xs font-medium text-foreground">
+              <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
+              {projectData.branch || "main"}
+            </span>
+          </div>
         </div>
         <Separator />
         <div className="space-y-1">
@@ -675,7 +800,7 @@ function ProjectConfiguration({
               )}
             </div>
             <Separator />
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">
                 Package Manager
               </Label>
@@ -690,21 +815,48 @@ function ProjectConfiguration({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {["npm", "pnpm", "yarn", "n/a"].map((pkg) => (
+                    {["npm", "pnpm", "yarn", "bun", "n/a"].map((pkg) => (
                       <SelectItem key={pkg} value={pkg}>
-                        {pkg}
+                        <span className="flex items-center gap-2">
+                          {PACKAGE_MANAGER_IMAGES[pkg] && (
+                            <img
+                              src={PACKAGE_MANAGER_IMAGES[pkg]}
+                              alt=""
+                              width={15}
+                              height={15}
+                              className="object-contain"
+                            />
+                          )}
+                          <span>{pkg}</span>
+                        </span>
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               ) : (
-                <p className="text-sm font-mono">
-                  {projectData.package_manager}
-                </p>
+                <div>
+                  <Badge
+                    variant="outline"
+                    className="gap-1.5 border-border bg-card px-2.5 py-1 font-medium text-foreground"
+                  >
+                    {PACKAGE_MANAGER_IMAGES[projectData.package_manager] && (
+                      <img
+                        src={PACKAGE_MANAGER_IMAGES[projectData.package_manager]}
+                        alt={projectData.package_manager}
+                        width={16}
+                        height={16}
+                        className="object-contain"
+                      />
+                    )}
+                    <span className="capitalize">
+                      {projectData.package_manager || "n/a"}
+                    </span>
+                  </Badge>
+                </div>
               )}
             </div>
             <Separator />
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">
                 TypeScript
               </Label>
@@ -716,9 +868,37 @@ function ProjectConfiguration({
                   }
                 />
               ) : (
-                <p className="text-sm font-mono">
-                  {projectData.typescript ? "Yes" : "No"}
-                </p>
+                <div>
+                  {projectData.typescript ? (
+                    <Badge
+                      variant="outline"
+                      className="gap-1.5 border-blue-500/30 bg-blue-500/10 px-2.5 py-1 font-medium text-blue-600 dark:text-blue-400"
+                    >
+                      <img
+                        src="/images/typescript.png"
+                        alt="TypeScript"
+                        width={15}
+                        height={15}
+                        className="object-contain"
+                      />
+                      <span>TypeScript</span>
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="outline"
+                      className="gap-1.5 border-border bg-muted/40 px-2.5 py-1 font-medium text-muted-foreground"
+                    >
+                      <img
+                        src="/images/typescript.png"
+                        alt=""
+                        width={15}
+                        height={15}
+                        className="object-contain opacity-40 grayscale"
+                      />
+                      <span>No</span>
+                    </Badge>
+                  )}
+                </div>
               )}
             </div>
           </>
@@ -741,6 +921,543 @@ function ProjectConfiguration({
             </div>
           </>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function LiveActivityBanner({
+  activeDeployment,
+  bannerEvent,
+  onDismiss,
+}: {
+  activeDeployment: ActiveDeploymentInfo | null;
+  bannerEvent: ProjectActivityRecord | null;
+  onDismiss: () => void;
+}) {
+  if (activeDeployment) {
+    const title =
+      activeDeployment.trigger === "webhook"
+        ? `GitHub Webhook triggered redeploy (${activeDeployment.version})`
+        : activeDeployment.trigger === "env-sync"
+          ? `Environment sync redeploying (${activeDeployment.version})`
+          : `Redeploying ${activeDeployment.version}`;
+
+    return (
+      <div className="container mx-auto pt-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-amber-500" />
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-foreground">{title}</p>
+                <Badge
+                  variant="outline"
+                  className="gap-1.5 border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  In progress
+                </Badge>
+                {activeDeployment.branch && (
+                  <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                    <GitBranch className="h-3 w-3" />
+                    {activeDeployment.branch}
+                  </span>
+                )}
+                {activeDeployment.commit?.sha && (
+                  <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
+                    {activeDeployment.commit.sha.slice(0, 7)}
+                  </code>
+                )}
+              </div>
+              {activeDeployment.commit?.message && (
+                <p className="truncate text-xs text-muted-foreground">
+                  {activeDeployment.commit.message}
+                  {activeDeployment.commit.author?.name
+                    ? ` · ${activeDeployment.commit.author.name}`
+                    : ""}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!bannerEvent) return null;
+
+  if (bannerEvent.type === "webhook_received") {
+    const tone =
+      bannerEvent.action === "accepted"
+        ? "border-green-500/30 bg-green-500/10"
+        : bannerEvent.action === "ping"
+          ? "border-blue-500/30 bg-blue-500/10"
+          : "border-amber-500/30 bg-amber-500/10";
+
+    const badgeTone =
+      bannerEvent.action === "accepted"
+        ? "border-green-500/30 bg-green-500/15 text-green-600 dark:text-green-400"
+        : bannerEvent.action === "ping"
+          ? "border-blue-500/30 bg-blue-500/15 text-blue-600 dark:text-blue-400"
+          : "border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400";
+
+    return (
+      <div className="container mx-auto pt-6">
+        <div
+          className={cn(
+            "flex items-start justify-between gap-3 rounded-lg border p-4",
+            tone,
+          )}
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <Webhook className="mt-0.5 h-5 w-5 shrink-0 text-foreground" />
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold">
+                  Webhook event received ({bannerEvent.event})
+                </p>
+                <Badge variant="outline" className={cn("capitalize", badgeTone)}>
+                  {bannerEvent.action}
+                </Badge>
+                {bannerEvent.commit?.sha && (
+                  <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
+                    {bannerEvent.commit.sha.slice(0, 7)}
+                  </code>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {bannerEvent.message} ·{" "}
+                {formatTimestamp(new Date(bannerEvent.timestamp))}
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onDismiss}
+            className="h-7 w-7 shrink-0 p-0"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (bannerEvent.type === "deploy_finished") {
+    const ok = bannerEvent.status === "success";
+    return (
+      <div className="container mx-auto pt-6">
+        <div
+          className={cn(
+            "flex items-start justify-between gap-3 rounded-lg border p-4",
+            ok
+              ? "border-green-500/30 bg-green-500/10"
+              : "border-red-500/30 bg-red-500/10",
+          )}
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            {ok ? (
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-500" />
+            ) : (
+              <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-500" />
+            )}
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold">
+                  {triggerLabel(bannerEvent.trigger)} {ok ? "succeeded" : "failed"}{" "}
+                  ({bannerEvent.version})
+                </p>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "capitalize",
+                    ok
+                      ? "border-green-500/30 bg-green-500/15 text-green-600 dark:text-green-400"
+                      : "border-red-500/30 bg-red-500/15 text-red-600 dark:text-red-400",
+                  )}
+                >
+                  {bannerEvent.status}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Completed in {formatDuration(Math.floor(bannerEvent.duration_ms / 1000))}
+                {bannerEvent.error ? ` · ${bannerEvent.error}` : ""}
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onDismiss}
+            className="h-7 w-7 shrink-0 p-0"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+}
+
+function WebhookEventsCard({
+  eventsConnected,
+  recentEvents,
+}: {
+  eventsConnected: boolean;
+  recentEvents: ProjectActivityRecord[];
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2 text-sm font-medium">
+            <Webhook className="h-4 w-4" />
+            Webhook & Redeploy Events
+          </CardTitle>
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5 text-xs font-normal",
+              eventsConnected
+                ? "text-green-600 dark:text-green-400"
+                : "text-muted-foreground",
+            )}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                eventsConnected
+                  ? "bg-green-500 animate-pulse"
+                  : "bg-muted-foreground/50",
+              )}
+            />
+            {eventsConnected ? "Live" : "Connecting"}
+          </span>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {recentEvents.length === 0 ? (
+          <p className="rounded-md border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
+            No webhook or redeploy events received in this session yet.
+          </p>
+        ) : (
+          <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+            {recentEvents.slice(0, 12).map((ev) => {
+              const badgeText =
+                ev.type === "webhook_received"
+                  ? `${ev.event} · ${ev.action}`
+                  : ev.type === "deploy_started"
+                    ? "started"
+                    : ev.status;
+              const badgeClass =
+                ev.type === "webhook_received"
+                  ? ev.action === "accepted"
+                    ? "border-green-500/30 bg-green-500/15 text-green-600 dark:text-green-400"
+                    : ev.action === "ping"
+                      ? "border-blue-500/30 bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                      : "border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : ev.type === "deploy_started"
+                    ? "border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                    : ev.status === "success"
+                      ? "border-green-500/30 bg-green-500/15 text-green-600 dark:text-green-400"
+                      : "border-red-500/30 bg-red-500/15 text-red-600 dark:text-red-400";
+              const summary =
+                ev.type === "webhook_received"
+                  ? ev.message
+                  : `${triggerLabel(ev.trigger)} (${ev.version})`;
+
+              return (
+                <div
+                  key={ev.id}
+                  className="rounded-md border border-border/70 bg-muted/20 p-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "px-1.5 py-0 text-[11px] font-normal capitalize",
+                        badgeClass,
+                      )}
+                    >
+                      {badgeText}
+                    </Badge>
+                    <span className="text-[11px] text-muted-foreground">
+                      {formatTimestamp(new Date(ev.timestamp))}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-xs text-muted-foreground">
+                    {summary}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function DeploymentAutomation({
+  projectId,
+  initial,
+  onSaved,
+}: {
+  projectId: string;
+  initial: {
+    url: string;
+    secret: string;
+    auto_deploy: boolean;
+    branch: string;
+  } | null;
+  onSaved: () => Promise<void>;
+}) {
+  const [enabled, setEnabled] = useState(initial?.auto_deploy ?? false);
+  const [branch, setBranch] = useState(initial?.branch ?? "main");
+  const [webhookUrl, setWebhookUrl] = useState(initial?.url ?? "");
+  const [secret, setSecret] = useState(initial?.secret ?? "");
+  const [saving, setSaving] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [showUrl, setShowUrl] = useState(false);
+  const [showSecret, setShowSecret] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initial) return;
+    setEnabled(initial.auto_deploy);
+    setBranch(initial.branch);
+    setWebhookUrl(initial.url);
+    setSecret(initial.secret);
+  }, [initial]);
+
+  const copy = async (value: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(key);
+      setTimeout(() => setCopied(null), 2000);
+    } catch {
+      setError("Clipboard is not available in this browser");
+    }
+  };
+
+  const toggle = async (next: boolean) => {
+    const previous = enabled;
+    setEnabled(next);
+    setSaving(true);
+    setError(null);
+    try {
+      const data = await api<{
+        auto_deploy: boolean;
+        branch: string;
+        webhook: { url: string; secret: string };
+      }>(`/deployment/${projectId}/auto-deploy`, {
+        method: "PATCH",
+        body: JSON.stringify({ auto_deploy: next, branch }),
+      });
+      setEnabled(data.auto_deploy);
+      setBranch(data.branch);
+      setWebhookUrl(data.webhook.url);
+      setSecret(data.webhook.secret);
+      await onSaved();
+    } catch (err) {
+      setEnabled(previous);
+      setError(err instanceof Error ? err.message : "Could not update auto deploy");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-center justify-between gap-3">
+          <CardTitle className="flex items-center gap-2">
+            <Webhook className="h-5 w-5" />
+            Auto deploy
+          </CardTitle>
+          <Switch
+            checked={enabled}
+            onCheckedChange={toggle}
+            disabled={saving}
+            aria-label="Toggle auto deploy"
+          />
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          When enabled, pushes to <span className="font-mono">{branch}</span>{" "}
+          (and merged pull requests) trigger a new deployment version
+          automatically.
+        </p>
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">Webhook URL</Label>
+          <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2 py-1.5">
+            <code className="flex-1 truncate text-xs">
+              {showUrl ? webhookUrl : "••••••••••••••••••••••••"}
+            </code>
+            <button
+              type="button"
+              onClick={() => setShowUrl((prev) => !prev)}
+              className="text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+              aria-label={showUrl ? "Hide webhook URL" : "Show webhook URL"}
+              title={showUrl ? "Hide webhook URL" : "Show webhook URL"}
+            >
+              {showUrl ? (
+                <EyeOff className="h-3.5 w-3.5" />
+              ) : (
+                <Eye className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => copy(webhookUrl, "url")}
+              className="text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+              aria-label="Copy webhook URL"
+              title="Copy webhook URL"
+            >
+              {copied === "url" ? (
+                <Check className="h-3.5 w-3.5 text-green-500" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">Webhook secret</Label>
+          <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2 py-1.5">
+            <code className="flex-1 truncate text-xs">
+              {showSecret ? secret : "••••••••••••••••••••••••"}
+            </code>
+            <button
+              type="button"
+              onClick={() => setShowSecret((prev) => !prev)}
+              className="text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+              aria-label={showSecret ? "Hide webhook secret" : "Show webhook secret"}
+              title={showSecret ? "Hide webhook secret" : "Show webhook secret"}
+            >
+              {showSecret ? (
+                <EyeOff className="h-3.5 w-3.5" />
+              ) : (
+                <Eye className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => copy(secret, "secret")}
+              className="text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+              aria-label="Copy webhook secret"
+              title="Copy webhook secret"
+            >
+              {copied === "secret" ? (
+                <Check className="h-3.5 w-3.5 text-green-500" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          In GitHub: Settings → Webhooks → Add webhook. Content type{" "}
+          <span className="font-mono">application/json</span>, events{" "}
+          <span className="font-mono">push</span> and{" "}
+          <span className="font-mono">pull_request</span>.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function MachineCard({ machine }: { machine: Machine | null }) {
+  if (!machine) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Server className="h-5 w-5" />
+            Deployment machine
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm text-muted-foreground">
+          Using the default ProdPilot server. Add and prepare a custom machine to
+          deploy there instead.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const specs = machine.specs;
+  const ram = specs?.ram_mb
+    ? `${(specs.ram_mb / 1024).toFixed(specs.ram_mb >= 1024 ? 1 : 0)} GB`
+    : "—";
+
+  const machineBadgeStyle =
+    machine.status === "ready"
+      ? "border-green-500/30 bg-green-500/15 text-green-600 dark:text-green-400"
+      : machine.status === "preparing"
+        ? "border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400"
+        : machine.status === "failed"
+          ? "border-red-500/30 bg-red-500/15 text-red-600 dark:text-red-400"
+          : "border-border bg-muted text-muted-foreground";
+
+  const machineDotStyle =
+    machine.status === "ready"
+      ? "bg-green-500"
+      : machine.status === "preparing"
+        ? "bg-amber-500 animate-pulse"
+        : machine.status === "failed"
+          ? "bg-red-500"
+          : "bg-muted-foreground/60";
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2">
+            <Server className="h-5 w-5" />
+            {machine.name}
+          </CardTitle>
+          <Badge
+            variant="outline"
+            className={cn("gap-1.5 px-2.5 py-0.5 capitalize", machineBadgeStyle)}
+          >
+            <span className={cn("h-2 w-2 rounded-full", machineDotStyle)} />
+            {machine.status}
+          </Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p className="font-mono text-xs text-muted-foreground">
+          {machine.username}@{machine.host}:{machine.port}
+        </p>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-md border border-border p-2">
+            <Cpu className="mx-auto mb-1 h-4 w-4 text-muted-foreground" />
+            <p className="text-xs text-muted-foreground">CPU</p>
+            <p className="font-semibold">{specs?.cpu_cores ?? "—"} cores</p>
+          </div>
+          <div className="rounded-md border border-border p-2">
+            <p className="mb-1 text-xs text-muted-foreground">RAM</p>
+            <p className="font-semibold">{ram}</p>
+          </div>
+          <div className="rounded-md border border-border p-2">
+            <p className="mb-1 text-xs text-muted-foreground">Disk</p>
+            <p className="font-semibold">{specs?.storage_gb ?? "—"} GB</p>
+          </div>
+        </div>
+        <div className="space-y-0.5 text-xs text-muted-foreground">
+          <p>{specs?.os ?? "Unknown OS"}</p>
+          <p>
+            Node {specs?.node_version ?? "—"} · Nginx{" "}
+            {specs?.nginx_version ?? "—"} · PM2 {specs?.pm2_version ?? "—"}
+          </p>
+        </div>
       </CardContent>
     </Card>
   );
@@ -797,6 +1514,8 @@ function EnvironmentVariables({
     setMustRedeploy(true);
   };
 
+  const getEnvRowId = (env: EnvVariable) => env.id ?? env.key;
+
   const startEditEnv = (id: string) => {
     setEditingEnvId(id);
     setTempEnvValues((prev) => ({ ...prev, [id]: "" }));
@@ -805,7 +1524,7 @@ function EnvironmentVariables({
   const saveEnvEdit = (id: string) => {
     setEnvVariables((prev) =>
       prev.map((v) =>
-        v.id === id && tempEnvValues[id]?.trim()
+        getEnvRowId(v) === id && tempEnvValues[id]?.trim()
           ? { ...v, value: tempEnvValues[id] }
           : v,
       ),
@@ -824,12 +1543,13 @@ function EnvironmentVariables({
   };
 
   const deleteEnvVariable = (id: string) => {
-    setEnvVariables((prev) => prev.filter((v) => v.id !== id));
+    setEnvVariables((prev) => prev.filter((v) => getEnvRowId(v) !== id));
     setMustRedeploy(true);
   };
 
   return (
-    <Card>      <CardHeader>
+    <Card>
+      <CardHeader>
         <div className="flex items-center justify-between">
           <CardTitle className="flex items-center gap-2">
             <Terminal className="h-5 w-5" />
@@ -855,9 +1575,11 @@ function EnvironmentVariables({
         ) : (
           <ScrollArea className="h-[300px]">
             <div className="space-y-3">
-              {envVariables.map((envVar) => (
+              {envVariables.map((envVar) => {
+                const rowId = getEnvRowId(envVar);
+                return (
                 <div
-                  key={envVar.id}
+                  key={rowId}
                   className="rounded-lg border border-border bg-muted/30 p-3 space-y-2"
                 >
                   <div className="flex items-center justify-between">
@@ -865,10 +1587,10 @@ function EnvironmentVariables({
                       {envVar.key}
                     </Label>
                     <div className="flex gap-1">
-                      {editingEnvId === envVar.id ? (
+                      {editingEnvId === rowId ? (
                         <>
                           <Button
-                            onClick={() => saveEnvEdit(envVar.id as string)}
+                            onClick={() => saveEnvEdit(rowId)}
                             size="sm"
                             variant="ghost"
                             className="h-7 w-7 p-0"
@@ -876,7 +1598,7 @@ function EnvironmentVariables({
                             <Save className="h-3.5 w-3.5 text-green-500" />
                           </Button>
                           <Button
-                            onClick={() => cancelEnvEdit(envVar.id as string)}
+                            onClick={() => cancelEnvEdit(rowId)}
                             size="sm"
                             variant="ghost"
                             className="h-7 w-7 p-0"
@@ -887,7 +1609,7 @@ function EnvironmentVariables({
                       ) : (
                         <>
                           <Button
-                            onClick={() => startEditEnv(envVar.id as string)}
+                            onClick={() => startEditEnv(rowId)}
                             size="sm"
                             variant="ghost"
                             className="h-7 w-7 p-0"
@@ -895,9 +1617,7 @@ function EnvironmentVariables({
                             <Edit2 className="h-3.5 w-3.5" />
                           </Button>
                           <Button
-                            onClick={() =>
-                              deleteEnvVariable(envVar.id as string)
-                            }
+                            onClick={() => deleteEnvVariable(rowId)}
                             size="sm"
                             variant="ghost"
                             className="h-7 w-7 p-0"
@@ -908,13 +1628,13 @@ function EnvironmentVariables({
                       )}
                     </div>
                   </div>
-                  {editingEnvId === envVar.id ? (
+                  {editingEnvId === rowId ? (
                     <Input
-                      value={tempEnvValues[envVar.id] || ""}
+                      value={tempEnvValues[rowId] || ""}
                       onChange={(e) =>
                         setTempEnvValues((prev) => ({
                           ...prev,
-                          [envVar.id as string]: e.target.value,
+                          [rowId]: e.target.value,
                         }))
                       }
                       placeholder="Enter new value"
@@ -926,7 +1646,8 @@ function EnvironmentVariables({
                     </p>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </ScrollArea>
         )}
@@ -981,7 +1702,13 @@ function EnvironmentVariables({
   );
 }
 
-function RuntimeLogs({ projectId }: { projectId: string }) {
+function RuntimeLogs({
+  projectId,
+  onHide,
+}: {
+  projectId: string;
+  onHide: () => void;
+}) {
   const {
     logs: sseLogs,
     isConnected,
@@ -990,37 +1717,45 @@ function RuntimeLogs({ projectId }: { projectId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Terminal className="h-5 w-5" />
-          Runtime Logs
-          {isConnected && (
-            <span className="text-xs text-green-500 ml-2">● Live</span>
-          )}
-        </CardTitle>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2 text-sm font-medium">
+            <Terminal className="h-4 w-4" />
+            Runtime Logs
+            {isConnected && (
+              <span className="text-xs font-normal text-green-500 ml-1">
+                ● Live
+              </span>
+            )}
+          </CardTitle>
+          <Button variant="ghost" size="sm" onClick={onHide} className="h-7 gap-1.5 text-xs">
+            <EyeOff className="h-3.5 w-3.5" />
+            Hide Logs
+          </Button>
+        </div>
       </CardHeader>
       <CardContent>
-        <ScrollArea className="h-[300px]">
-          <div className="space-y-2 font-mono text-sm">
+        <div className="max-h-[400px] overflow-y-auto pr-1">
+          <div className="space-y-1.5 font-mono text-xs">
             {logsError && <div className="text-red-500 p-2">{logsError}</div>}
             {sseLogs.length === 0 ? (
-              <div className="text-muted-foreground">No logs available</div>
+              <div className="text-muted-foreground py-2">No logs available</div>
             ) : (
               sseLogs.map((log, i) => (
                 <div
                   key={i}
-                  className="flex gap-3 rounded border border-border bg-muted/30 p-2"
+                  className="flex gap-3 rounded border border-border bg-muted/30 px-2.5 py-1.5"
                 >
                   <span className="text-muted-foreground whitespace-nowrap">
                     {log.timestamp
                       ? new Date(log.timestamp).toLocaleTimeString()
                       : ""}
                   </span>
-                  <span className="flex-1">{log.message}</span>
+                  <span className="flex-1 break-all">{log.message}</span>
                 </div>
               ))
             )}
           </div>
-        </ScrollArea>
+        </div>
       </CardContent>
     </Card>
   );
@@ -1040,15 +1775,20 @@ function DeploymentHistory({
   const getStatusIcon = (status: ProjectStatus | DeploymentStatus) => {
     switch (status) {
       case "success":
-        return <CheckCircle2 className="h-4 w-4" />;
+        return <CheckCircle2 className="h-3.5 w-3.5" />;
       case "failed":
-        return <XCircle className="h-4 w-4" />;
+        return <XCircle className="h-3.5 w-3.5" />;
+      case "pending":
+        return <Loader2 className="h-3.5 w-3.5 animate-spin" />;
       default:
         return null;
     }
   };
 
   const calculateDuration = (deployment: Deployment) => {
+    if (typeof deployment.duration_ms === "number") {
+      return Math.floor(deployment.duration_ms / 1000);
+    }
     const created = new Date(deployment.createdAt);
     const updated = new Date(deployment.updatedAt);
     return Math.floor((updated.getTime() - created.getTime()) / 1000);
@@ -1056,24 +1796,26 @@ function DeploymentHistory({
 
   if (deployments.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-12 text-center">
-        <Clock className="h-12 w-12 text-muted-foreground/50 mb-4" />
-        <p className="text-muted-foreground">No deployment history available</p>
+      <div className="flex flex-col items-center justify-center py-8 text-center">
+        <Clock className="h-9 w-9 text-muted-foreground/50 mb-3" />
+        <p className="text-xs font-normal text-muted-foreground">
+          No deployment history available
+        </p>
       </div>
     );
   }
 
   return (
-    <ScrollArea className="h-[400px] pr-4">
-      <div className="space-y-4">
+    <div className="max-h-[calc(100vh-18rem)] overflow-y-auto pr-1">
+      <div className="space-y-3">
         {deployments.map((deployment, index) => (
           <div key={deployment._id} className="relative">
             {index < deployments.length - 1 && (
-              <div className="absolute left-[15px] top-8 h-full w-px bg-border" />
+              <div className="absolute left-[13px] top-7 h-full w-px bg-border" />
             )}
             <div
               className={cn(
-                "relative flex gap-4 rounded-lg border p-4 transition-colors cursor-pointer",
+                "relative flex gap-3 rounded-lg border p-3 transition-colors cursor-pointer",
                 selectedDeployment === deployment._id
                   ? "border bg-card"
                   : "hover:bg-accent/50",
@@ -1087,7 +1829,7 @@ function DeploymentHistory({
               <div className="relative">
                 <div
                   className={cn(
-                    "flex h-8 w-8 items-center justify-center rounded-full border-2",
+                    "flex h-7 w-7 items-center justify-center rounded-full border",
                     getStatusColor(deployment.status),
                   )}
                 >
@@ -1095,22 +1837,29 @@ function DeploymentHistory({
                 </div>
               </div>
 
-              <div className="flex-1 space-y-2">
+              <div className="flex-1 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold">{deployment.version}</span>
+                    <span className="text-xs font-medium">
+                      {deployment.version}
+                    </span>
                     {deployment.last_commit && (
-                      <code className="rounded bg-muted px-2 py-0.5 text-xs">
+                      <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal">
                         {deployment.last_commit.sha.substring(0, 7)}
                       </code>
                     )}
                   </div>
-                  <Badge className={cn("border", getStatusColor(deployment.status))}>
+                  <Badge
+                    className={cn(
+                      "border px-2 py-0 text-[11px] font-normal",
+                      getStatusColor(deployment.status),
+                    )}
+                  >
                     {deployment.status}
                   </Badge>
                 </div>
 
-                <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-normal text-muted-foreground">
                   <span className="flex items-center gap-1">
                     <Clock className="h-3 w-3" />
                     {formatTimestamp(new Date(deployment.createdAt))}
@@ -1119,67 +1868,77 @@ function DeploymentHistory({
                     <Zap className="h-3 w-3" />
                     {formatDuration(calculateDuration(deployment))}
                   </span>
-                  {deployment.last_commit && (
-                    <span className="flex items-center gap-1">
+                  <span className="flex items-center gap-1">
+                    {deployment.trigger === "webhook" ? (
+                      <Webhook className="h-3 w-3" />
+                    ) : (
                       <GitBranch className="h-3 w-3" />
-                      Git push
-                    </span>
-                  )}
+                    )}
+                    {triggerLabel(deployment.trigger)}
+                  </span>
                 </div>
 
-                {selectedDeployment === deployment._id &&
-                  deployment.last_commit && (
-                    <div className="mt-4 space-y-1">
-                      <div className="text-sm">
-                        <span className="text-muted-foreground">
-                          Deploy ID:
-                        </span>{" "}
-                        <code className="ml-2">{deployment._id}</code>
-                      </div>
-                      <div className="text-sm">
-                        <span className="text-muted-foreground">
-                          Full Timestamp:
-                        </span>{" "}
-                        <span className="ml-2">
-                          {new Date(deployment.createdAt).toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="text-sm">
-                        <span className="text-muted-foreground">Commit:</span>{" "}
-                        <span className="ml-2">
-                          {deployment.last_commit.message}
-                        </span>
-                      </div>
-                      <div className="text-sm flex justify-start items-center gap-2">
-                        <span className="text-muted-foreground ">Author:</span>{" "}
-                        {deployment.last_commit.author?.avatar_url && (
-                          <img
-                            src={deployment.last_commit.author?.avatar_url}
-                            alt=""
-                            className="h-4 w-4 rounded-full"
-                          />
-                        )}
-                        <span>
-                          {deployment.last_commit.author?.name} (
-                          {deployment.last_commit.author?.email})
-                        </span>
-                      </div>
+                {selectedDeployment === deployment._id && (
+                  <div className="mt-3 space-y-1 text-xs font-normal">
+                    <div>
+                      <span className="text-muted-foreground">Deploy ID:</span>{" "}
+                      <code className="ml-1.5 text-[11px] font-normal">
+                        {deployment._id}
+                      </code>
                     </div>
-                  )}
+                    <div>
+                      <span className="text-muted-foreground">
+                        Full Timestamp:
+                      </span>{" "}
+                      <span className="ml-1.5">
+                        {new Date(deployment.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                    {deployment.last_commit && (
+                      <>
+                        <div>
+                          <span className="text-muted-foreground">Commit:</span>{" "}
+                          <span className="ml-1.5">
+                            {deployment.last_commit.message}
+                          </span>
+                        </div>
+                        <div className="flex justify-start items-center gap-1.5">
+                          <span className="text-muted-foreground">Author:</span>{" "}
+                          {deployment.last_commit.author?.avatar_url && (
+                            <img
+                              src={deployment.last_commit.author?.avatar_url}
+                              alt=""
+                              className="h-3.5 w-3.5 rounded-full"
+                            />
+                          )}
+                          <span>
+                            {deployment.last_commit.author?.name} (
+                            {deployment.last_commit.author?.email})
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    {deployment.error && (
+                      <div className="mt-2 rounded border border-red-500/30 bg-red-500/10 p-2 font-mono text-[11px] font-normal text-red-600 dark:text-red-400">
+                        {deployment.error}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
                 {selectedDeployment === deployment._id ? (
-                  <ChevronUp className="h-5 w-5 text-muted-foreground" />
+                  <ChevronUp className="h-4 w-4 text-muted-foreground" />
                 ) : (
-                  <ChevronDown className="h-5 w-5 text-muted-foreground" />
+                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
                 )}
               </div>
             </div>
           </div>
         ))}
       </div>
-    </ScrollArea>
+    </div>
   );
 }
 
@@ -1189,20 +1948,24 @@ function DeploymentsAction({
   setShowDeleteDialog,
   setDeleteConfirmName,
   setShowEnvDialog,
-  mustRedeploy,
   isRedeploying,
   onRedeploy,
   fetchProjectDetails,
+  canShowLogs,
+  showRuntimeLogs,
+  onToggleLogs,
 }: {
   projectData: ProjectDetailsData;
   envVariables: EnvVariable[];
   setShowDeleteDialog: (show: boolean) => void;
   setDeleteConfirmName: (name: string) => void;
   setShowEnvDialog: (show: boolean) => void;
-  mustRedeploy: boolean;
   isRedeploying: boolean;
   onRedeploy: (projectId: string) => Promise<void>;
   fetchProjectDetails: () => Promise<void>;
+  canShowLogs: boolean;
+  showRuntimeLogs: boolean;
+  onToggleLogs: () => void;
 }) {
   const handleDelete = () => {
     setDeleteConfirmName("");
@@ -1211,7 +1974,7 @@ function DeploymentsAction({
   const syncEnv = async (environments: EnvVariable[]) => {
     try {
       const response = await fetch(
-        `${BASE_URL}/deployment/${projectData._id}/sync-env`,
+        `${BASE_URL}/deployment/${projectData._id}/sync`,
         {
           method: "POST",
           headers: {
@@ -1230,6 +1993,15 @@ function DeploymentsAction({
       console.log(error);
     }
   };
+
+  const savedEnvMap = new Map(
+    (projectData.environments || []).map((env) => [env.key, env.value]),
+  );
+  const hasEnvAddedOrModified = envVariables.some((env) => {
+    if (!savedEnvMap.has(env.key)) return true;
+    return savedEnvMap.get(env.key) !== env.value;
+  });
+  const isRedeployDisabled = isRedeploying || !hasEnvAddedOrModified;
 
   return (
     <>
@@ -1288,18 +2060,34 @@ function DeploymentsAction({
           {(projectData.status === "active" ||
             projectData.status === "failed") && (
             <Button
-              disabled={!mustRedeploy || isRedeploying}
+              disabled={isRedeployDisabled}
               onClick={() => onRedeploy(projectData._id)}
-              variant={mustRedeploy ? "default" : "outline"}
+              variant={isRedeployDisabled ? "secondary" : "default"}
               size="sm"
+              title={
+                !hasEnvAddedOrModified
+                  ? "Add or modify an environment variable to enable redeploy"
+                  : undefined
+              }
+              className={cn(
+                isRedeployDisabled &&
+                  "!cursor-not-allowed border border-border/80 bg-muted/70 text-muted-foreground shadow-none opacity-70 hover:bg-muted/70 hover:opacity-70 disabled:pointer-events-auto disabled:!cursor-not-allowed disabled:opacity-70",
+              )}
             >
               {isRedeploying ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <>
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  Redeploying...
+                </>
               ) : (
-                <span className="animated-pulse  inline-flex items-center gap-2">
-                  <span className="flex items-center justify-center w-3 h-3 rounded-full bg-amber-500/20 animate-pulse backdrop-brightness-100">
-                    <span className="inline-block w-2 h-2 rounded-full bg-amber-500"></span>
-                  </span>
+                <span className="inline-flex items-center gap-2">
+                  {hasEnvAddedOrModified ? (
+                    <span className="flex items-center justify-center w-3 h-3 rounded-full bg-amber-500/20 animate-pulse backdrop-brightness-100">
+                      <span className="inline-block w-2 h-2 rounded-full bg-amber-500"></span>
+                    </span>
+                  ) : (
+                    <span className="inline-block w-2 h-2 rounded-full bg-muted-foreground/40"></span>
+                  )}
                   Redeploy
                 </span>
               )}
@@ -1315,8 +2103,9 @@ function DeploymentsAction({
           </Button>
           <Button
             disabled={
+              isRedeploying ||
               JSON.stringify(projectData.environments) ===
-              JSON.stringify(envVariables)
+                JSON.stringify(envVariables)
             }
             onClick={() => syncEnv(envVariables)}
             variant="outline"
@@ -1325,6 +2114,12 @@ function DeploymentsAction({
             <CalendarSyncIcon className="mr-2 h-4 w-4" />
             Sync Env
           </Button>
+          {canShowLogs && (
+            <Button onClick={onToggleLogs} variant="outline" size="sm">
+              <Terminal className="mr-2 h-4 w-4" />
+              {showRuntimeLogs ? "Hide Logs" : "Show Logs"}
+            </Button>
+          )}
           <Button
             onClick={handleDelete}
             variant="outline"

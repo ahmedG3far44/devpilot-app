@@ -35,7 +35,7 @@ const DeploymentDemo: React.FC = () => {
 
             <div>
                 <h1 className="text-center my-8 text-3xl md:text-5xl font-bold tracking-tight text-foreground">Your app deployment steps</h1>
-                <p className="text-center text-muted-foreground max-w-2xl mx-auto">DevPilot provides all the tools developers need to build, deploy, and monitor production-ready applications in minutes.</p>
+                <p className="text-center text-muted-foreground max-w-2xl mx-auto">ProdPilot provides all the tools developers need to build, deploy, and monitor production-ready applications in minutes.</p>
             </div>
 
             <div className="m-4 p-4 lg:m-0 md:m-0 flex flex-col justify-between items-center bg-card border border-border rounded-2xl">
@@ -70,12 +70,9 @@ const DeploymentDemo: React.FC = () => {
                             </div>
                             <h3 className="text-2xl font-bold mb-3 text-foreground">Connect your account</h3>
                             <p className="text-muted-foreground mb-8 max-w-sm">We'll need permission to read your public repositories to begin deployment.</p>
-                            <button
-                                onClick={next}
-                                className="px-6 cursor-pointer py-2 mx-auto bg-primary text-primary-foreground font-bold rounded-lg flex items-center gap-2 hover:opacity-90 transition-colors"
-                            >
-                                Authorize with GitHub <ChevronRight size={18} />
-                            </button>
+                            <Button onClick={next}>
+                                Authorize with GitHub <ChevronRight />
+                            </Button>
                         </div>
                     )}
                     {activeStep === 1 && (
@@ -111,13 +108,9 @@ const DeploymentDemo: React.FC = () => {
                                 ))}
                             </div>
                             <div className="mt-8 flex justify-end">
-                                <button
-                                    disabled={!selectedRepo}
-                                    onClick={next}
-                                    className="px-6 cursor-pointer py-2 bg-primary disabled:opacity-50 text-primary-foreground rounded-lg font-bold hover:opacity-90 transition-colors"
-                                >
+                                <Button disabled={!selectedRepo} onClick={next}>
                                     Import
-                                </button>
+                                </Button>
                             </div>
                         </div>
                     )}
@@ -149,15 +142,17 @@ const DeploymentDemo: React.FC = () => {
                                     <div className="p-4 bg-secondary/50 rounded-xl border border-border border-dashed flex flex-col items-center justify-center h-[180px]">
                                         <Settings className="text-muted-foreground mb-2" />
                                         <p className="text-xs text-muted-foreground text-center">Paste your .env content or click to add key-value pairs</p>
-                                        <button className="mt-4 text-xs font-bold text-primary hover:opacity-80 cursor-pointer ">Add Variable</button>
+                                        <Button variant="link" size="sm" className="mt-4">
+                                            Add Variable
+                                        </Button>
                                     </div>
                                 </div>
                             </div>
                             <div className="mt-10 flex justify-between">
-                                <button onClick={prev} className="text-muted-foreground hover:text-foreground cursor-pointer font-medium">Back</button>
-                                <button onClick={next} className="px-6 py-2 cursor-pointer bg-primary text-primary-foreground rounded-lg font-bold hover:opacity-90 transition-all">
-                                    Deploy Now
-                                </button>
+                                <Button variant="ghost" onClick={prev}>
+                                    Back
+                                </Button>
+                                <Button onClick={next}>Deploy Now</Button>
                             </div>
                         </div>
                     )}
@@ -185,11 +180,9 @@ const DeploymentDemo: React.FC = () => {
                                 </div>
                             </div>
 
-                            <div className="flex gap-4 justify-center">
-                                <Button className="bg-primary hover:bg-primary/90 text-primary-foreground ransition-colors px-8 py-3">
-                                    Visit Site
-                                </Button>
-                                <Button onClick={() => setActiveStep(0)} className="px-8 py-3 bg-transparent text-primary border border-primary transition-colors hover:bg-primary hover:text-primary-foreground hover:border-primary">
+                            <div className="flex gap-3 justify-center">
+                                <Button>Visit Site</Button>
+                                <Button variant="outline" onClick={() => setActiveStep(0)}>
                                     Dashboard
                                 </Button>
                             </div>

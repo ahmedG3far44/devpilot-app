@@ -4,6 +4,14 @@ import { Navigate, useParams } from "react-router-dom";
 import { useAuth } from "@/context/auth/AuthContext";
 import { useDeploy } from "@/context/deploy/DeployContext";
 import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
 import {
   Select,
   SelectContent,
@@ -28,18 +36,32 @@ import {
   Save,
   Copy,
   Check,
+  Server,
+  ScanSearch,
+  Loader2,
+  RefreshCw,
+  ChevronDown,
+  Folder,
+  Search,
 } from "lucide-react";
 
 import DeploymentLogs from "./DeploymentLogs";
 import type {
+  DefaultMachineSummary,
   DeployBodyType,
+  DetectedApp,
+  DetectedDirectory,
+  DetectedFramework,
   IEnvironment,
+  Machine,
   PackageManager,
   ProjectData,
+  ProjectDetectionResult,
   ProjectFormData,
   ProjectType,
   ProjectTypeConfig,
 } from "@/types";
+import { api } from "@/lib/api";
 
 const PACKAGE_MANAGERS: PackageManager[] = [
   {
@@ -134,6 +156,52 @@ const PROJECT_TYPES: ProjectTypeConfig[] = [
 
 const BASE_URL = import.meta.env.VITE_BASE_URL as string;
 
+const TYPE_IMAGES: Record<ProjectType, string> = {
+  next: "/images/nextjs-dark.png",
+  react: "/images/reactjs.png",
+  static: "/images/static.png",
+  express: "/images/expressjs.png",
+  nest: "/images/nestjs.png",
+};
+
+const FRAMEWORK_IMAGES: Partial<Record<DetectedFramework, string>> = {
+  next: "/images/nextjs-dark.png",
+  nest: "/images/nestjs.png",
+  express: "/images/expressjs.png",
+  node: "/images/expressjs.png",
+  vite: "/images/vite.svg",
+  astro: "/images/astro.svg",
+  angular: "/images/angular.svg",
+  cra: "/images/reactjs.png",
+  react: "/images/reactjs.png",
+  static: "/images/static.png",
+};
+
+function DirectoryIcon({
+  framework,
+  size = 20,
+}: {
+  framework: DetectedFramework | null;
+  size?: number;
+}) {
+  if (framework === "next" || framework === "nuxt") {
+    return <ThemeImage size={size} />;
+  }
+  const image = framework ? FRAMEWORK_IMAGES[framework] : undefined;
+  if (image) {
+    return (
+      <img
+        src={image}
+        width={size}
+        height={size}
+        alt=""
+        className="flex-shrink-0 object-contain"
+      />
+    );
+  }
+  return <Folder size={size} className="flex-shrink-0 text-muted-foreground" />;
+}
+
 const DeploymentProjectForm = () => {
   const { repos } = useAuth();
   const { repoName } = useParams();
@@ -153,8 +221,9 @@ const DeploymentProjectForm = () => {
         credentials: "include",
       });
       const results = await response.json();
-      setProjectsList(results?.data);
-      return results.data;
+      const list = Array.isArray(results?.data) ? results.data : [];
+      setProjectsList(list);
+      return list;
     } catch (err) {
       console.log(
         (err as Error).name,
@@ -199,6 +268,21 @@ const DeploymentProjectForm = () => {
   const [formData, setFormData] = useState<ProjectFormData>(initialFormData);
   const [editConfig, setEditConfig] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [machines, setMachines] = useState<Machine[]>([]);
+  const [defaultMachine, setDefaultMachine] =
+    useState<DefaultMachineSummary | null>(null);
+  const [machineId, setMachineId] = useState("default");
+  const [autoDeploy, setAutoDeploy] = useState(false);
+  const [detection, setDetection] = useState<ProjectDetectionResult | null>(
+    null,
+  );
+  const [detecting, setDetecting] = useState(false);
+  const [detectError, setDetectError] = useState("");
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
+  const [manualMode, setManualMode] = useState(false);
+  const [detectAttempt, setDetectAttempt] = useState(0);
+  const [dirPickerOpen, setDirPickerOpen] = useState(false);
+  const [dirQuery, setDirQuery] = useState("");
 
   useEffect(() => {
     resetDeploy();
@@ -206,9 +290,111 @@ const DeploymentProjectForm = () => {
     setBulkEnvText("");
     setBulkEnvError("");
     setEnvInputMode("individual");
+    setMachineId("default");
+    setAutoDeploy(false);
     setFormData(initialFormData());
     getProjectsList();
+    api<{ data: Machine[]; defaultMachine?: DefaultMachineSummary }>("/machine")
+      .then((result) => {
+        const list = Array.isArray(result.data) ? result.data : [];
+        const def = result.defaultMachine ?? { configured: false };
+        setMachines(list);
+        setDefaultMachine(def);
+        if (!def.configured) {
+          const firstReady = list.find((m) => m.status === "ready");
+          if (firstReady) {
+            setMachineId(firstReady._id);
+          }
+        }
+      })
+      .catch(() => {
+        setMachines([]);
+        setDefaultMachine({ configured: false });
+      });
   }, [repoName]);
+
+  const applyDetectedApp = (app: DetectedApp) => {
+    setSelectedAppId(app.id);
+    setManualMode(false);
+    setErrors((prev) => {
+      if (!prev.app) return prev;
+      const next = { ...prev };
+      delete next.app;
+      return next;
+    });
+    setFormData((prev) => ({
+      ...prev,
+      type: app.type,
+      typescript: app.typescript,
+      package_manager: app.packageManager,
+      main_dir: app.path,
+      run_script: app.runScript,
+      build_script: app.buildScript,
+    }));
+  };
+
+  const selectDirectory = (dir: DetectedDirectory) => {
+    const app = detection?.apps.find((item) => item.path === dir.path);
+    if (app) {
+      applyDetectedApp(app);
+    } else {
+      setSelectedAppId(null);
+      handleInputChange("main_dir", dir.path);
+    }
+    setDirPickerOpen(false);
+    setDirQuery("");
+  };
+
+  useEffect(() => {
+    const repo = deployedProject?.name;
+    if (!repo) return;
+
+    let cancelled = false;
+    setDetecting(true);
+    setDetectError("");
+    setDetection(null);
+    setSelectedAppId(null);
+    setManualMode(false);
+
+    const params = new URLSearchParams({ repo });
+    if (deployedProject?.default_branch) {
+      params.set("branch", deployedProject.default_branch);
+    }
+    if (deployedProject?.owner?.login) {
+      params.set("owner", deployedProject.owner.login);
+    }
+
+    api<{ success: boolean; data: ProjectDetectionResult }>(
+      `/project/detect?${params.toString()}`,
+    )
+      .then((response) => {
+        if (cancelled) return;
+        setDetection(response.data);
+        if (response.data.apps.length === 1) {
+          applyDetectedApp(response.data.apps[0]);
+        }
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setDetectError(
+          error instanceof Error
+            ? error.message
+            : "Could not scan this repository",
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setDetecting(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    deployedProject?.name,
+    deployedProject?.default_branch,
+    deployedProject?.owner?.login,
+    detectAttempt,
+  ]);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -217,6 +403,9 @@ const DeploymentProjectForm = () => {
   )!;
 
   useEffect(() => {
+    // Detected apps carry the exact scripts from their package.json.
+    if (selectedAppId) return;
+
     const pm = PACKAGE_MANAGERS.find(
       (p) => p.value === formData.package_manager,
     );
@@ -240,13 +429,17 @@ const DeploymentProjectForm = () => {
       run_script: runScript,
       build_script: buildScript,
     }));
-  }, [formData.package_manager, formData.type]);
+  }, [formData.package_manager, formData.type, selectedAppId]);
 
   const handleInputChange = (
     field: keyof ProjectFormData,
     value: string | ProjectType | boolean,
   ) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
+    setFormData((prev) => ({
+      ...prev,
+      [field]: value,
+      ...(field === "type" && value === "static" ? { typescript: false } : {}),
+    }));
     if (errors[field]) {
       setErrors((prev) => {
         const newErrors = { ...prev };
@@ -413,6 +606,10 @@ const DeploymentProjectForm = () => {
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
 
+    if (!selectedAppId && !manualMode && (detection?.apps.length ?? 0) > 1) {
+      newErrors.app = "Select which app you want to deploy";
+    }
+
     if (currentProjectType.requiresRunScript && !formData.run_script.trim()) {
       newErrors.run_script = "Run script is required for this project type";
     }
@@ -428,7 +625,7 @@ const DeploymentProjectForm = () => {
       newErrors.main_dir = "Main directory is required";
     }
 
-    if (formData.main_dir && !/^\.\/[\w/-]*$|^\.\/$/.test(formData.main_dir)) {
+    if (formData.main_dir && !/^\.\/[^\\]*$/.test(formData.main_dir)) {
       newErrors.main_dir =
         "Directory must start with ./ and contain valid characters";
     }
@@ -445,12 +642,14 @@ const DeploymentProjectForm = () => {
   };
 
   const handleSubmit = async () => {
+    let environmentsToSend = formData.environments;
     if (envInputMode === "bulk" && bulkEnvText.trim()) {
       const parsedEnvs = parseBulkEnv(bulkEnvText);
       if (parsedEnvs.length === 0 && bulkEnvError) {
         return;
       }
       if (parsedEnvs.length > 0) {
+        environmentsToSend = parsedEnvs;
         setFormData((prev) => ({
           ...prev,
           environments: parsedEnvs,
@@ -465,33 +664,37 @@ const DeploymentProjectForm = () => {
     }
 
     try {
+      const isStatic = formData.type === "static";
+      const validEnvs = environmentsToSend.filter(
+        (env) => env.key.trim() !== "" && env.value.trim() !== "",
+      );
       const deployPayload: DeployBodyType = {
         name: (formData.name || deployedProject?.name || "")
           .toLowerCase()
           .trim(),
-        repo: (formData.clone_url || deployedProject?.clone_url || "")
-          .toLowerCase()
-          .trim(),
+        repo: (formData.clone_url || deployedProject?.clone_url || "").trim(),
         type: formData.type.toLowerCase().trim(),
-        branch: (formData.branch || deployedProject?.default_branch || "")
-          .toLowerCase()
-          .trim(),
+        branch: (formData.branch || deployedProject?.default_branch || "").trim(),
         typescript: formData.typescript,
-        run_script: formData.run_script.toLowerCase().trim(),
-        build_script: formData.build_script.toLowerCase().trim(),
+        ...(isStatic
+          ? {}
+          : {
+              run_script: formData.run_script.trim(),
+              build_script: formData.build_script.trim(),
+            }),
         port: getAvailablePortNumber(projects as ProjectData[]),
-        main_dir: formData.main_dir.toLowerCase().trim(),
+        main_dir: formData.main_dir.trim(),
         package_manager: formData.package_manager.toLowerCase().trim(),
-        environments: formData.environments,
+        environments: validEnvs,
+        machine: machineId === "default" ? undefined : machineId,
+        auto_deploy: autoDeploy,
       };
-
-      console.log(deployPayload);
 
       await handleDeploy(deployPayload);
     } catch (error) {
       setErrors({
         submit:
-          "Failed to deploy project. Please try again." +
+          "Failed to deploy project. Please try again. " +
           (error as Error).message,
       });
     }
@@ -501,6 +704,28 @@ const DeploymentProjectForm = () => {
 
   if (deployedBefore)
     return <Navigate to={`/deployments/${deployedBefore._id}`} />;
+
+  const selectedMachine =
+    machineId === "default"
+      ? null
+      : (machines.find((m) => m._id === machineId) ?? null);
+
+  const defaultTargetUnavailable =
+    machineId === "default" && defaultMachine?.configured === false;
+
+  const selectedTargetUnavailable =
+    defaultTargetUnavailable ||
+    (machineId !== "default" && selectedMachine?.status !== "ready");
+
+  const directories = detection?.directories ?? [];
+  const selectedDirectory =
+    directories.find((dir) => dir.path === formData.main_dir) ?? null;
+  const normalizedDirQuery = dirQuery.trim().toLowerCase();
+  const visibleDirectories = normalizedDirQuery
+    ? directories.filter((dir) =>
+        `${dir.name} ${dir.path}`.toLowerCase().includes(normalizedDirQuery),
+      )
+    : directories;
 
   // if (isSubmitted) return (<Navigate to={`/success`} />)
 
@@ -615,76 +840,329 @@ const DeploymentProjectForm = () => {
             </div>
           </div>
 
-          <div className="space-y-6 pt-4 border-t border-muted">
-            <div>
-              <label className="block text-sm sm:text-base font-semibold  mb-3">
-                Project Type <span className="text-red-500">*</span>
+          <div className="mb-6 grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border border-muted p-4">
+              <label className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                <Server size={16} />
+                Deployment target
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
-                {PROJECT_TYPES.map((type) => (
-                  <Button
-                    key={type.value}
-                    disabled={isDeploying}
-                    onClick={() => handleInputChange("type", type.value)}
-                    className={`p-3 h-[100px] sm:p-4 rounded-lg border-2 text-left transition-all flex items-center justify-center flex-col ${
-                      formData.type === type.value
-                        ? "border-blue-500 bg-card shadow-md text-primary duration-300 hover:bg-muted"
-                        : " hover:bg-muted duration-300  hover:shadow-sm text-primary bg-card"
-                    } ${isDeploying ? "opacity-50 pointer-events-none" : "cursor-pointer"}`}
-                  >
-                    <div className="flex justify-center items-center gap-2 font-semibold text-sm sm:text-base ">
-                      {type.value === "next" ? (
-                        <ThemeImage size={20} />
-                      ) : (
-                        <img
-                          src={type.image}
-                          width={20}
-                          height={20}
-                          alt={type.value}
-                        />
-                      )}
-                      <span>{type.label}</span>
-                    </div>
-                    <div className="text-xs sm:text-sm  mt-1 leading-snug">
-                      {type.description}
-                    </div>
-                  </Button>
-                ))}
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-4 rounded-lg border p-3 sm:p-4 self-end">
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src="/images/typescript.png"
-                  alt="TypeScript logo"
-                  width={28}
-                  height={28}
-                  className="object-contain flex-shrink-0"
-                />
-                <div className="min-w-0">
-                  <p className="text-sm sm:text-base font-semibold leading-tight">
-                    TypeScript
-                  </p>
-                  <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 leading-snug">
-                    Enable if your project uses{" "}
-                    <span className="font-mono">.ts</span> /{" "}
-                    <span className="font-mono">.tsx</span> files. DevPilot will
-                    build it with the TypeScript compiler.
-                  </p>
-                </div>
-              </div>
-              <Switch
-                id="typescript"
+              <Select
+                value={machineId}
+                onValueChange={setMachineId}
                 disabled={isDeploying}
-                checked={formData.typescript}
-                onCheckedChange={(checked) =>
-                  handleInputChange("typescript", checked)
-                }
-                className={`flex-shrink-0 ${isDeploying ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
-                aria-label="Toggle TypeScript"
-              />
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Select a machine" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem
+                    value="default"
+                    disabled={defaultMachine?.configured === false}
+                  >
+                    {defaultMachine?.configured
+                      ? `Default ProdPilot server (${defaultMachine.name}${
+                          defaultMachine.host ? ` · ${defaultMachine.host}` : ""
+                        })`
+                      : "Default ProdPilot server (not configured)"}
+                  </SelectItem>
+                  {machines.map((machine) => (
+                    <SelectItem
+                      key={machine._id}
+                      value={machine._id}
+                      disabled={machine.status !== "ready"}
+                    >
+                      {machine.name} · {machine.host} ({machine.status})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {selectedMachine ? (
+                <p className="mt-2 font-mono text-xs text-muted-foreground">
+                  Target: {selectedMachine.username}@{selectedMachine.host}:
+                  {selectedMachine.port}
+                </p>
+              ) : (
+                machineId === "default" &&
+                defaultMachine?.configured &&
+                defaultMachine.host && (
+                  <p className="mt-2 font-mono text-xs text-muted-foreground">
+                    Target: {defaultMachine.username}@{defaultMachine.host}:
+                    {defaultMachine.port ?? 22}
+                  </p>
+                )
+              )}
+              <p className="mt-2 text-xs text-muted-foreground">
+                Only machines that finished Prepare can be selected. Add one
+                from the Machines page.
+              </p>
+              {defaultTargetUnavailable && (
+                <p className="mt-1 text-xs text-amber-600">
+                  The default server has not been configured by an admin yet.
+                  Select one of your prepared machines.
+                </p>
+              )}
             </div>
 
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-muted p-4">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">Auto deploy</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Redeploy automatically when commits land on the selected
+                  branch (GitHub webhook).
+                </p>
+              </div>
+              <Switch
+                checked={autoDeploy}
+                onCheckedChange={setAutoDeploy}
+                disabled={isDeploying}
+                aria-label="Toggle auto deploy"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-6 pt-4 border-t border-muted">
+            <div>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-sm sm:text-base font-semibold">
+                  Project Type
+                </label>
+                {detection && detection.apps.length > 0 && !detecting && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={isDeploying}
+                    onClick={() => {
+                      if (manualMode) {
+                        if (detection?.apps.length === 1) {
+                          applyDetectedApp(detection.apps[0]);
+                        } else {
+                          setManualMode(false);
+                          setSelectedAppId(null);
+                        }
+                      } else {
+                        setManualMode(true);
+                      }
+                    }}
+                    className="gap-1.5"
+                  >
+                    <Edit2 className="h-3.5 w-3.5" />
+                    {manualMode ? "Use detected app" : "Choose manually"}
+                  </Button>
+                )}
+              </div>
+
+              {detecting ? (
+                <div className="flex items-center gap-3 rounded-lg border border-muted bg-muted/30 p-4">
+                  <Loader2 className="h-5 w-5 flex-shrink-0 animate-spin text-blue-500" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">
+                      Scanning repository files…
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Looking for package.json files, framework configs,
+                      lockfiles and TypeScript sources.
+                    </p>
+                  </div>
+                </div>
+              ) : detectError ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 sm:p-4">
+                  <div className="flex items-start gap-3">
+                    <AlertCircle
+                      className="mt-0.5 flex-shrink-0 text-amber-600"
+                      size={18}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-amber-800">
+                        Automatic detection failed
+                      </p>
+                      <p className="mt-0.5 text-xs text-amber-700">
+                        {detectError}
+                      </p>
+                      <p className="mt-1 text-xs text-amber-700">
+                        Pick the project type manually below.
+                      </p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={isDeploying}
+                      onClick={() => setDetectAttempt((count) => count + 1)}
+                      className="flex-shrink-0 gap-1.5"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Retry
+                    </Button>
+                  </div>
+                </div>
+              ) : detection ? (
+                detection.apps.length === 0 ? (
+                  <div className="rounded-lg border border-muted bg-muted/30 p-4">
+                    <p className="text-sm font-medium">
+                      No supported app was detected
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Choose the project type manually below.
+                    </p>
+                  </div>
+                ) : manualMode ? null : (
+                  <>
+                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <ScanSearch className="h-3.5 w-3.5 flex-shrink-0" />
+                      <span>
+                        {detection.apps.length === 1
+                          ? "Detected 1 app in this repository"
+                          : `Found ${detection.apps.length} apps in this repository — choose the one to deploy`}
+                      </span>
+                      {detection.truncated && (
+                        <span className="text-amber-600">
+                          (file tree was truncated)
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`grid gap-2 sm:gap-3 ${
+                        detection.apps.length > 1
+                          ? "grid-cols-1 sm:grid-cols-2"
+                          : "grid-cols-1"
+                      }`}
+                    >
+                      {detection.apps.map((app) => (
+                        <button
+                          key={app.id}
+                          type="button"
+                          disabled={isDeploying}
+                          onClick={() => applyDetectedApp(app)}
+                          aria-pressed={selectedAppId === app.id}
+                          className={`rounded-lg border-2 bg-card p-3 text-left transition-all ${
+                            selectedAppId === app.id
+                              ? "border-blue-500 shadow-md"
+                              : "border-border hover:border-blue-300 hover:shadow-sm"
+                          } ${isDeploying ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              {app.type === "next" ? (
+                                <ThemeImage size={18} />
+                              ) : (
+                                <img
+                                  src={TYPE_IMAGES[app.type]}
+                                  width={18}
+                                  height={18}
+                                  alt=""
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold">
+                                  {app.name}
+                                </p>
+                                <p className="truncate text-xs text-muted-foreground">
+                                  {app.frameworkLabel} ·{" "}
+                                  <span className="font-mono">{app.path}</span>
+                                </p>
+                              </div>
+                            </div>
+                            {selectedAppId === app.id && (
+                              <Check className="h-4 w-4 flex-shrink-0 text-blue-500" />
+                            )}
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                              {app.type === "react" || app.type === "static"
+                                ? "client"
+                                : "server"}
+                            </span>
+                            {app.typescript && (
+                              <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-blue-600">
+                                TypeScript
+                              </span>
+                            )}
+                            <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                              {app.packageManager}
+                            </span>
+                            {app.confidence !== "high" && (
+                              <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-700">
+                                {app.confidence} confidence
+                              </span>
+                            )}
+                          </div>
+                          {app.signals.length > 0 && (
+                            <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+                              {app.signals.join(" · ")}
+                            </p>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                    {errors.app && (
+                      <p className="mt-1.5 flex items-center gap-1 text-xs text-red-600 sm:text-sm">
+                        <AlertCircle size={14} className="flex-shrink-0" />
+                        {errors.app}
+                      </p>
+                    )}
+                  </>
+                )
+              ) : null}
+
+              {(manualMode ||
+                detectError ||
+                (detection && detection.apps.length === 0) ||
+                (!detection && !detecting && !detectError)) && (
+                <div
+                  className={`grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 ${
+                    (detection || detectError) && !detecting ? "mt-3" : ""
+                  }`}
+                >
+                  {PROJECT_TYPES.map((type) => (
+                    <Button
+                      key={type.value}
+                      disabled={isDeploying}
+                      onClick={() => {
+                        setSelectedAppId(null);
+                        handleInputChange("type", type.value);
+                      }}
+                      className={`p-3 h-[100px] sm:p-4 rounded-lg border-2 text-left transition-all flex items-center justify-center flex-col ${
+                        formData.type === type.value && !selectedAppId
+                          ? "border-blue-500 bg-card shadow-md text-primary duration-300 hover:bg-muted"
+                          : " hover:bg-muted duration-300  hover:shadow-sm text-primary bg-card"
+                      } ${isDeploying ? "opacity-50 pointer-events-none" : "cursor-pointer"}`}
+                    >
+                      <div className="flex justify-center items-center gap-2 font-semibold text-sm sm:text-base ">
+                        {type.value === "next" ? (
+                          <ThemeImage size={20} />
+                        ) : (
+                          <img
+                            src={type.image}
+                            width={20}
+                            height={20}
+                            alt={type.value}
+                          />
+                        )}
+                        <span>{type.label}</span>
+                      </div>
+                      <div className="text-xs sm:text-sm  mt-1 leading-snug">
+                        {type.description}
+                      </div>
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {formData.typescript && (
+              <div className="flex items-center">
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-400">
+                  <img
+                    src="/images/typescript.png"
+                    width={14}
+                    height={14}
+                    alt=""
+                    className="object-contain"
+                  />
+                  TypeScript
+                </span>
+              </div>
+            )}
+
+            {formData.type !== "static" && (
             <div className="flex items-center justify-between gap-4 rounded-lg border p-3 sm:p-4">
               <div className="flex items-center gap-3 min-w-0">
                 <div
@@ -723,19 +1201,21 @@ const DeploymentProjectForm = () => {
                 )}
               </Button>
             </div>
+            )}
 
+            {formData.type !== "static" && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
               <div className=" col-span-1">
-                {formData.type !== "static" && (
-                  <div>
+                <div>
                     <label className="block text-sm sm:text-base font-semibold mb-2">
                       Package Manager <span className="text-red-500">*</span>
                     </label>
                     <Select
                       value={formData.package_manager}
-                      onValueChange={(value) =>
-                        handleInputChange("package_manager", value)
-                      }
+                      onValueChange={(value) => {
+                        setSelectedAppId(null);
+                        handleInputChange("package_manager", value);
+                      }}
                       disabled={isDeploying || !editConfig}
                     >
                       <SelectTrigger
@@ -770,8 +1250,7 @@ const DeploymentProjectForm = () => {
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
-                )}
+                </div>
               </div>
               <div className="col-span-1">
                 {(currentProjectType.requiresBuildScript ||
@@ -838,21 +1317,55 @@ const DeploymentProjectForm = () => {
                 )}
               </div>
             </div>
+            )}
 
             <div>
               <label className="block text-sm sm:text-base font-semibold  mb-2">
                 Main Directory <span className="text-red-500">*</span>
               </label>
-              <input
-                type="text"
-                value={formData.main_dir}
-                readOnly={isDeploying}
-                onChange={(e) => handleInputChange("main_dir", e.target.value)}
-                className={`w-full px-3 sm:px-4 py-2.5 rounded-lg border text-sm sm:text-base ${
-                  errors.main_dir ? "border-red-300 bg-card" : "border-muted"
-                } ${isDeploying ? "opacity-50" : ""} focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition`}
-                placeholder="./"
-              />
+              {directories.length > 0 ? (
+                <button
+                  type="button"
+                  disabled={isDeploying}
+                  onClick={() => {
+                    setDirQuery("");
+                    setDirPickerOpen(true);
+                  }}
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3 sm:px-4 py-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    errors.main_dir ? "border-red-300 bg-card" : "border-muted"
+                  } ${isDeploying ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-muted/50"}`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <DirectoryIcon
+                      framework={selectedDirectory?.framework ?? null}
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate font-mono text-sm sm:text-base">
+                        {formData.main_dir}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {selectedDirectory?.frameworkLabel
+                          ? `${selectedDirectory.frameworkLabel} app`
+                          : "Choose a folder from the repository"}
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronDown className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                </button>
+              ) : (
+                <input
+                  type="text"
+                  value={formData.main_dir}
+                  readOnly={isDeploying}
+                  onChange={(e) =>
+                    handleInputChange("main_dir", e.target.value)
+                  }
+                  className={`w-full px-3 sm:px-4 py-2.5 rounded-lg border text-sm sm:text-base ${
+                    errors.main_dir ? "border-red-300 bg-card" : "border-muted"
+                  } ${isDeploying ? "opacity-50" : ""} focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition`}
+                  placeholder="./"
+                />
+              )}
               <div className="mt-2 flex items-start gap-2.5 rounded-lg border border-muted bg-muted/30 px-3 py-2.5">
                 <Info
                   className="h-4 w-4 text-muted-foreground flex-shrink-0 mt-0.5"
@@ -890,6 +1403,84 @@ const DeploymentProjectForm = () => {
                   {errors.main_dir}
                 </p>
               )}
+
+              <Dialog
+                open={dirPickerOpen}
+                onOpenChange={(open) => {
+                  setDirPickerOpen(open);
+                  if (!open) setDirQuery("");
+                }}
+              >
+                <DialogContent className="sm:max-w-lg">
+                  <DialogHeader>
+                    <DialogTitle>Select root directory</DialogTitle>
+                    <DialogDescription>
+                      Choose the folder that contains the app to deploy.
+                      Folders with a detected app also apply its framework
+                      settings.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      value={dirQuery}
+                      onChange={(e) => setDirQuery(e.target.value)}
+                      placeholder="Search directories"
+                      aria-label="Search directories"
+                      className="pl-8"
+                    />
+                  </div>
+                  <div className="max-h-[min(20rem,50vh)] space-y-1 overflow-y-auto pr-1">
+                    {visibleDirectories.length === 0 ? (
+                      <p className="py-8 text-center text-sm text-muted-foreground">
+                        No directories match "{dirQuery.trim()}".
+                      </p>
+                    ) : (
+                      visibleDirectories.map((dir) => {
+                        const selected = dir.path === formData.main_dir;
+                        return (
+                          <button
+                            key={dir.path}
+                            type="button"
+                            onClick={() => selectDirectory(dir)}
+                            aria-pressed={selected}
+                            className={`flex w-full items-center gap-3 rounded-lg border p-2.5 text-left transition-colors ${
+                              selected
+                                ? "border-blue-500 bg-blue-500/5"
+                                : "border-transparent hover:bg-muted/60"
+                            }`}
+                          >
+                            <DirectoryIcon
+                              framework={dir.framework}
+                              size={20}
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-semibold">
+                                {dir.name}
+                              </span>
+                              <span className="block truncate font-mono text-xs text-muted-foreground">
+                                {dir.path}
+                              </span>
+                            </span>
+                            {dir.frameworkLabel ? (
+                              <span className="flex-shrink-0 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                {dir.frameworkLabel}
+                              </span>
+                            ) : (
+                              <span className="flex-shrink-0 text-[11px] text-muted-foreground/70">
+                                —
+                              </span>
+                            )}
+                            {selected && (
+                              <Check className="h-4 w-4 flex-shrink-0 text-blue-500" />
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </DialogContent>
+              </Dialog>
             </div>
 
             {/* Environment Variables */}
@@ -906,8 +1497,7 @@ const DeploymentProjectForm = () => {
                         ? switchToBulkMode()
                         : switchToIndividualMode()
                     }
-                    variant={"outline"}
-                    className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition border hover:opacity-65 duration-300 ${isDeploying ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+                    variant="outline"
                   >
                     {envInputMode === "individual" ? (
                       <>
@@ -925,12 +1515,6 @@ const DeploymentProjectForm = () => {
                     <Button
                       onClick={addEnvVar}
                       disabled={!canAddEnvVar() || isDeploying}
-                      variant={"default"}
-                      className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition ${
-                        canAddEnvVar() && !isDeploying
-                          ? " border hover:opacity-65 duration-300 cursor-pointer"
-                          : "  border  cursor-not-allowed"
-                      }`}
                       title={
                         !canAddEnvVar()
                           ? "Fill in the current environment variable before adding a new one"
@@ -984,8 +1568,7 @@ export NEXT_PUBLIC_API_URL="https://api.example.com"`}
                   <Button
                     onClick={applyBulkEnv}
                     disabled={isDeploying}
-                    variant={"default"}
-                    className={`w-full sm:w-auto px-4 py-2 text-sm font-medium rounded-lg transition border hover:opacity-65 duration-300 ${isDeploying ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+                    className="w-full sm:w-auto"
                   >
                     Parse & Apply Variables
                   </Button>
@@ -1098,10 +1681,23 @@ export NEXT_PUBLIC_API_URL="https://api.example.com"`}
             <div className="pt-4">
               <Button
                 onClick={handleSubmit}
-                disabled={isDeploying}
-                className={`w-full py-3 text-primary border border-muted bg-card hover:bg-accent  transition shadow-sm  lg:text-xs text-base flex items-center justify-center gap-2 cursor-pointer duration-300  `}
+                disabled={
+                  isDeploying ||
+                  detecting ||
+                  selectedTargetUnavailable ||
+                  (!selectedAppId &&
+                    !manualMode &&
+                    (detection?.apps.length ?? 0) > 1)
+                }
+                className="w-full"
               >
-                {isDeploying ? <>Processing Deployment...</> : "Deploy Project"}
+                {detecting
+                  ? "Scanning repository…"
+                  : isDeploying
+                    ? "Processing Deployment..."
+                    : selectedMachine
+                      ? `Deploy Project to ${selectedMachine.name}`
+                      : "Deploy Project"}
               </Button>
             </div>
           </div>
@@ -1128,7 +1724,7 @@ export function ThemeImage({ size }: { size: number }) {
     <div className="relative">
       <Seo
         title="Deploy Project"
-        description="Configure and deploy your project with DevPilot."
+        description="Configure and deploy your project with ProdPilot."
         noindex
       />
       {/* This image shows ONLY in Light mode */}

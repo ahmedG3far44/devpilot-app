@@ -1,7 +1,8 @@
-import { LucideCheck } from 'lucide-react';
+import { ArrowRight, LucideCheck } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Seo from '@/components/Seo';
+import { Button } from '@/components/ui/button';
 
 const Success: React.FC = () => {
   const navigate = useNavigate();
@@ -86,26 +87,12 @@ const Success: React.FC = () => {
 
         {/* CTA Button - full width on mobile, auto on desktop */}
         <div className="flex flex-col items-center gap-3 sm:gap-4 animate-fade-slide-up-more-delayed w-full px-4 sm:px-0">
-          <button
+          <Button
             onClick={handleNavigate}
-            className="group relative px-6 py-3 sm:px-8 sm:py-4 bg-primary text-primary-foreground rounded-lg font-semibold text-base sm:text-lg shadow-lg shadow-primary/25 transition-all duration-300 hover:shadow-xl hover:shadow-primary/40 hover:scale-105 active:scale-95 w-full sm:w-auto"
+            className="w-full sm:w-auto shadow-lg shadow-primary/25"
           >
-            <span className="relative z-10">View Projects</span>
-            <div className="absolute inset-0 rounded-lg bg-gradient-to-r from-primary to-primary/80 opacity-0 group-hover:opacity-100 transition-opacity" />
-            <svg
-              className="inline-block ml-2 w-4 h-4 sm:w-5 sm:h-5 transition-transform group-hover:translate-x-1"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M13 7l5 5m0 0l-5 5m5-5H6"
-              />
-            </svg>
-          </button>
+            View Projects <ArrowRight aria-hidden="true" />
+          </Button>
 
           {/* Countdown indicator - responsive text */}
           <div className="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground">

@@ -144,7 +144,7 @@ const UserPage = () => {
     <>
       <Seo
         title="My Repositories"
-        description="Browse, search, filter, and deploy your GitHub repositories with DevPilot."
+        description="Browse, search, filter, and deploy your GitHub repositories with ProdPilot."
         canonicalPath="/user"
         noindex
       />
@@ -239,7 +239,7 @@ const UserPage = () => {
       </div>
 
       {/* Repository Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 min-h-[400px]">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 min-h-[400px]">
         {currentRepos.length > 0 ? (
           currentRepos.map((repo) => (
             <RepoCard

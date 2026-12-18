@@ -67,9 +67,9 @@ const Seo = ({
 }: SeoProps) => {
   useEffect(() => {
     const canonicalUrl = `${siteOrigin()}${canonicalPath}`;
-    const fullTitle = title.includes("DevPilot")
+    const fullTitle = title.includes("ProdPilot")
       ? title
-      : `${title} | DevPilot`;
+      : `${title} | ProdPilot`;
 
     document.title = fullTitle;
 
@@ -92,7 +92,7 @@ const Seo = ({
     upsertMeta("property", "og:title", fullTitle);
     upsertMeta("property", "og:url", canonicalUrl);
     upsertMeta("property", "og:type", ogType);
-    upsertMeta("property", "og:site_name", "DevPilot");
+    upsertMeta("property", "og:site_name", "ProdPilot");
     upsertMeta("property", "og:image", `${siteOrigin()}${ogImage}`);
 
     upsertMeta("name", "twitter:card", noindex ? "summary" : "summary_large_image");

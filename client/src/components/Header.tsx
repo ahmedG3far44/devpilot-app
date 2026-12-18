@@ -2,13 +2,19 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { ModeToggle } from "./mode-toggle";
 import { Link, useLocation } from "react-router-dom";
-import { FolderOpenDot, GitBranch } from "lucide-react";
+import {
+  FolderOpenDot,
+  GitBranch,
+  LayoutDashboard,
+  Server,
+} from "lucide-react";
 
 import { useAuth } from "@/context/auth/AuthContext";
 
 import Logo from "./Logo";
 import LogoutButton from "./LogoutButton";
 import LoginButton from "./LoginButton";
+import { Button } from "./ui/button";
 
 const navigations = [
   {
@@ -23,7 +29,20 @@ const navigations = [
     name: "Projects",
     icon: <FolderOpenDot size={18} />,
   },
+  {
+    id: "3",
+    path: "/machines",
+    name: "Machines",
+    icon: <Server size={18} />,
+  },
 ];
+
+const adminNavigation = {
+  id: "admin",
+  path: "/dashboard",
+  name: "Admin",
+  icon: <LayoutDashboard size={18} />,
+};
 
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
@@ -35,7 +54,7 @@ interface HeaderProps {
 }
 
 const Header = ({ variant = "app" }: HeaderProps) => {
-  const { user, isAuthenticated, loading } = useAuth();
+  const { user, isAuthenticated, isAdmin, loading } = useAuth();
   const location = useLocation();
 
   const [scrolled, setScrolled] = useState(false);
@@ -48,7 +67,11 @@ const Header = ({ variant = "app" }: HeaderProps) => {
   }, []);
 
   const isPublic = variant === "public";
-  const isActivePath = (path: string) => location.pathname === path;
+  const isActivePath = (path: string) =>
+    path === "/dashboard"
+      ? location.pathname.startsWith("/dashboard")
+      : location.pathname === path;
+  const navItems = isAdmin ? [adminNavigation] : navigations;
 
   return (
     <header
@@ -69,7 +92,7 @@ const Header = ({ variant = "app" }: HeaderProps) => {
           {isAuthenticated && !isPublic && (
             <nav aria-label="Primary" className="hidden md:block">
               <ul className="flex items-center gap-1">
-                {navigations.map((link) => {
+                {navItems.map((link) => {
                   const isActive = isActivePath(link.path);
                   return (
                     <li key={link.id}>
@@ -100,7 +123,7 @@ const Header = ({ variant = "app" }: HeaderProps) => {
             ) : isAuthenticated ? (
               isPublic ? (
                 <Link
-                  to="/user"
+                  to={isAdmin ? "/dashboard" : "/user"}
                   className={cn(
                     "group flex items-center gap-3 rounded-xl px-2 py-2 transition-all duration-300 hover:bg-accent/70",
                     focusRing,
@@ -119,7 +142,9 @@ const Header = ({ variant = "app" }: HeaderProps) => {
                     <p className="max-w-[140px] truncate text-sm font-semibold text-foreground">
                       @{user?.username}
                     </p>
-                    <p className="text-xs text-muted-foreground">Developer</p>
+                    <p className="text-xs text-muted-foreground">
+                      {isAdmin ? "Administrator" : "Developer"}
+                    </p>
                   </div>
                 </Link>
               ) : (
@@ -128,20 +153,15 @@ const Header = ({ variant = "app" }: HeaderProps) => {
                   <User
                     picture={user?.avatar_url || ""}
                     name={user?.username || ""}
+                    isAdmin={isAdmin}
                   />
                   <LogoutButton />
                 </>
               )
             ) : isPublic ? (
-              <Link
-                to="/login"
-                className={cn(
-                  "bg-primary text-primary-foreground px-4 py-2 rounded-md font-medium shadow-sm transition-colors hover:bg-primary/90",
-                  focusRing,
-                )}
-              >
-                Login
-              </Link>
+              <Button asChild>
+                <Link to="/login">Login</Link>
+              </Button>
             ) : (
               <LoginButton>Login</LoginButton>
             )}
@@ -152,10 +172,18 @@ const Header = ({ variant = "app" }: HeaderProps) => {
   );
 };
 
-export const User = ({ picture, name }: { picture: string; name: string }) => {
+export const User = ({
+  picture,
+  name,
+  isAdmin,
+}: {
+  picture: string;
+  name: string;
+  isAdmin?: boolean;
+}) => {
   return (
     <Link
-      to="/user"
+      to={isAdmin ? "/dashboard" : "/user"}
       className={cn(
         "group flex items-center gap-3 rounded-full border border-border/60 bg-card/50 px-2 py-1.5 transition-all duration-300 hover:border-primary/30 hover:bg-accent hover:shadow-md",
         focusRing,
@@ -170,7 +198,9 @@ export const User = ({ picture, name }: { picture: string; name: string }) => {
       <div className="hidden lg:block">
         <p className="max-w-[140px] truncate text-sm font-semibold">@{name}</p>
 
-        <p className="text-xs text-muted-foreground">View profile</p>
+        <p className="text-xs text-muted-foreground">
+          {isAdmin ? "Administrator" : "View profile"}
+        </p>
       </div>
     </Link>
   );

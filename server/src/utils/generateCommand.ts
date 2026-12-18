@@ -1,4 +1,5 @@
 import env from "../config/env";
+import { shellQuote } from "./ssh";
 
 export interface IEnvironment {
   id?: string;
@@ -9,7 +10,7 @@ export interface IEnvironment {
 
 export type ProjectType = "next" | "react" | "static" | "express" | "nest";
 
-export type PackageManagerEnumType = "n/a" | "npm" | "pnpm" | "yarn";
+export type PackageManagerEnumType = "n/a" | "npm" | "pnpm" | "yarn" | "bun";
 
 export interface ProjectFormData {
   _id?: string;
@@ -32,11 +33,19 @@ export interface ProjectFormData {
   updated_at?: Date;
 }
 
-function quote(val: string | undefined): string {
-  return `"${val ?? ""}"`;
+export interface DeployCommandOptions {
+  domain?: string;
+  cfZoneId?: string;
+  cfToken?: string;
+  hostIp?: string;
+  email?: string;
+  version?: string;
 }
 
-export function buildDeployCommand(project: ProjectFormData): string {
+export function buildDeployCommand(
+  project: ProjectFormData,
+  options: DeployCommandOptions = {},
+): string {
   const {
     name,
     clone_url,
@@ -46,35 +55,47 @@ export function buildDeployCommand(project: ProjectFormData): string {
     main_dir,
     environments,
     run_script,
+    build_script,
+    package_manager,
   } = project;
 
-  const envVars = environments
-    ?.map((env) => `${env.key}=${env.value}`)
-    .join(" \\n ");
+  const envLines = [
+    ...(environments ?? []).map((item) => `${item.key}=${item.value}`),
+    ...(options.version ? [`DEPLOY_VERSION=${options.version}`] : []),
+  ];
+  const envB64 =
+    envLines.length > 0
+      ? Buffer.from(envLines.join("\n"), "utf8").toString("base64")
+      : "";
 
-  const PROJECT_NAME = name?.toLowerCase().trim();
-  const REPO_URL = clone_url?.toLowerCase().trim();
-  const BRANCH = branch?.toLowerCase().trim();
-  const APP_TYPE = type?.toLowerCase().trim();
-  const SUB_DIR = main_dir?.toLowerCase().trim() || ".";
-  const ENV_VARS = envVars?.trim() || "";
+  const PROJECT_NAME = (name ?? "").toLowerCase().trim();
+  const REPO_URL = (clone_url ?? "").trim();
+  const BRANCH = (branch ?? "main").trim() || "main";
+  const APP_TYPE = (type ?? "").toLowerCase().trim();
+  const SUB_DIR = (main_dir ?? ".").trim() || ".";
+  const PACKAGE_MANAGER = (package_manager ?? "n/a").toLowerCase().trim();
+  const BUILD_SCRIPT = (build_script ?? "").trim();
 
   const baseFlags = [
-    `--project ${quote(PROJECT_NAME)}`,
-    `--git_url ${quote(REPO_URL)}`,
-    `--branch ${quote(BRANCH)}`,
-    `--type ${quote(APP_TYPE)}`,
-    `--sub_dir ${quote(SUB_DIR)}`,
-    `--env ${quote(ENV_VARS)}`,
-    `--domain ${quote(env.DOMAIN || "")}`,
-    `--cf_zone_id ${quote(env.CF_ZONE_ID || "")}`,
-    `--cf_token ${quote(env.CF_API_TOKEN || "")}`,
-    `--host_ip ${quote(env.EC2_HOST_IP || "")}`,
-    `--email ${quote(env.EMAIL || "ahmedjaafarbadri@gmail.com")}`,
+    `--project ${shellQuote(PROJECT_NAME)}`,
+    `--git_url ${shellQuote(REPO_URL)}`,
+    `--branch ${shellQuote(BRANCH)}`,
+    `--type ${shellQuote(APP_TYPE)}`,
+    `--sub_dir ${shellQuote(SUB_DIR)}`,
+    `--package_manager ${shellQuote(PACKAGE_MANAGER)}`,
+    ...(BUILD_SCRIPT && BUILD_SCRIPT !== "n/a"
+      ? [`--build_script ${shellQuote(BUILD_SCRIPT)}`]
+      : []),
+    `--env_b64 ${shellQuote(envB64)}`,
+    `--domain ${shellQuote(options.domain ?? env.DOMAIN ?? "")}`,
+    `--cf_zone_id ${shellQuote(options.cfZoneId ?? env.CF_ZONE_ID ?? "")}`,
+    `--cf_token ${shellQuote(options.cfToken ?? env.CF_API_TOKEN ?? "")}`,
+    `--host_ip ${shellQuote(options.hostIp ?? "")}`,
+    `--email ${shellQuote(options.email ?? env.EMAIL ?? "prodpilot@localhost")}`,
   ];
 
   if (type === "react" || type === "static") {
-    return `sudo bash ./client.sh \\\n  ${baseFlags.join(" \\\n  ")}`;
+    return `bash ./client.sh ${baseFlags.join(" ")}`;
   }
 
   if (type === "next" || type === "express" || type === "nest") {
@@ -83,16 +104,16 @@ export function buildDeployCommand(project: ProjectFormData): string {
     }
 
     const PORT = port.toString();
-    const RUN_CMD = run_script || "npm run start";
+    const RUN_CMD = (run_script ?? "").trim() || "npm run start";
 
     const serverFlags = [
       ...baseFlags.slice(0, 4),
-      `--port ${quote(PORT)}`,
+      `--port ${shellQuote(PORT)}`,
       ...baseFlags.slice(4),
-      `--run_cmd ${quote(RUN_CMD)}`,
+      `--run_cmd ${shellQuote(RUN_CMD)}`,
     ];
 
-    return `sudo bash ./server.sh \\\n  ${serverFlags.join(" \\\n  ")}`;
+    return `bash ./server.sh ${serverFlags.join(" ")}`;
   }
 
   throw new Error(`Unsupported project type: ${type}`);

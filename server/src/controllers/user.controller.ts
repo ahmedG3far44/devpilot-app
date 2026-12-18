@@ -17,7 +17,7 @@ export const getUserRepos = async (req: AuthRequest, res: Response) => {
     const response = await fetch(url, {
       headers: {
         Authorization: "Bearer " + github_token,
-        "User-Agent": "DevPilot",
+        "User-Agent": "ProdPilot",
       },
     });
 

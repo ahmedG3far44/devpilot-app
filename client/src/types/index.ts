@@ -9,12 +9,16 @@ export interface IUser {
     githubId: string;
     name: string;
     username: string;
+    email?: string;
     avatar_url: string;
     bio: string;
     repos_url: string;
     location: string;
     isAdmin: boolean;
     blocked: boolean;
+    authProvider?: 'github' | 'local';
+    plan?: Plan | string | null;
+    lastLoginAt?: string;
     createdAt?: Date;
     updatedAt?: Date;
 }
@@ -116,7 +120,7 @@ export interface RepositoryCardData {
 
 export type ProjectType = "next" | "react" | "static" | "express" | "nest";
 export type ProjectStatus = "active" | "failed" | "stopped";
-export type PackageManagerEnumType = 'n/a' | 'npm' | 'pnpm' | 'yarn';
+export type PackageManagerEnumType = 'n/a' | 'npm' | 'pnpm' | 'yarn' | 'bun';
 
 export interface IEnvironment {
     id: string;
@@ -188,6 +192,12 @@ export interface ProjectDetailsData {
     is_deployed: boolean;
     production_url: string;
     version: string;
+    auto_deploy?: boolean;
+    last_commit_sha?: string;
+    last_deployed_at?: string;
+    deploying?: boolean;
+    machine?: string;
+    stats?: ProjectStats;
     createdAt: string;
     updatedAt: string;
     environments: EnvVariable[];
@@ -212,11 +222,56 @@ export interface PackageManager {
     installCmd: string;
 }
 
+export type DetectedFramework =
+    | 'next'
+    | 'nest'
+    | 'express'
+    | 'vite'
+    | 'astro'
+    | 'cra'
+    | 'react'
+    | 'angular'
+    | 'nuxt'
+    | 'node'
+    | 'static';
+
+export interface DetectedApp {
+    id: string;
+    name: string;
+    path: string;
+    type: ProjectType;
+    framework: DetectedFramework;
+    frameworkLabel: string;
+    typescript: boolean;
+    packageManager: 'npm' | 'pnpm' | 'yarn';
+    buildScript: string;
+    runScript: string;
+    confidence: 'high' | 'medium' | 'low';
+    signals: string[];
+}
+
+export interface DetectedDirectory {
+    path: string;
+    name: string;
+    framework: DetectedFramework | null;
+    frameworkLabel: string | null;
+    type: ProjectType | null;
+    typescript: boolean;
+}
+
+export interface ProjectDetectionResult {
+    branch: string;
+    apps: DetectedApp[];
+    directories: DetectedDirectory[];
+    truncated: boolean;
+}
+
 // ============================================================================
 // DEPLOYMENT TYPES
 // ============================================================================
 
-export type DeploymentStatus = "success" | "failed";
+export type DeploymentStatus = "success" | "failed" | "pending";
+export type DeploymentTrigger = "manual" | "redeploy" | "webhook" | "env-sync";
 
 export interface DeploymentStep {
     type: string;
@@ -230,13 +285,210 @@ export interface DeployBodyType {
     type: string;
     branch: string;
     typescript: boolean;
-    run_script: string;
+    run_script?: string;
     build_script?: string;
     main_dir: string;
     environments: IEnvironment[];
     port?: number;
     package_manager?: string;
     command?: string;
+    machine?: string;
+    auto_deploy?: boolean;
+}
+
+// ============================================================================
+// MACHINE / PLAN / ADMIN TYPES
+// ============================================================================
+
+export type MachineStatus = "pending" | "preparing" | "ready" | "failed";
+export type MachineAuthType = "password" | "privateKey";
+
+export interface MachineSpecs {
+    cpu_cores?: number;
+    ram_mb?: number;
+    storage_gb?: number;
+    os?: string;
+    arch?: string;
+    hostname?: string;
+    node_version?: string;
+    npm_version?: string;
+    nginx_version?: string;
+    git_version?: string;
+    pm2_version?: string;
+    tools?: string[];
+}
+
+export interface Machine {
+    _id: string;
+    name: string;
+    host: string;
+    port: number;
+    username: string;
+    authType: MachineAuthType;
+    scripts_path: string;
+    status: MachineStatus;
+    specs?: MachineSpecs;
+    installed_tools?: string[];
+    last_error?: string;
+    prepared_at?: string;
+    owner_username?: string;
+    owner?: {
+        _id: string;
+        username: string;
+        name?: string;
+        email?: string;
+        avatar_url?: string;
+        blocked?: boolean;
+    } | null;
+    projectCount?: number;
+    hasPassword?: boolean;
+    hasPrivateKey?: boolean;
+    password?: string;
+    privateKey?: string;
+    password_masked?: string;
+    privateKey_masked?: string;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
+export interface DefaultMachineSummary {
+    configured: boolean;
+    name?: string;
+    host?: string;
+    port?: number;
+    username?: string;
+    authType?: MachineAuthType;
+}
+
+export interface AdminDefaultMachine {
+    configured: boolean;
+    _id?: string;
+    name?: string;
+    host?: string;
+    port?: number;
+    username?: string;
+    authType?: MachineAuthType;
+    scripts_path?: string;
+    hasPassword?: boolean;
+    hasPrivateKey?: boolean;
+    secret_masked?: string;
+    updated_by_username?: string;
+    tested_at?: string;
+    last_error?: string;
+    updatedAt?: string;
+}
+
+export interface ProjectStats {
+    requests?: number;
+    bytes?: number;
+    size_bytes?: number;
+    updated_at?: string;
+}
+
+export interface PlanLimits {
+    projects: number;
+    deploymentsPerMonth: number;
+    machines: number;
+    customDomains: number;
+}
+
+export interface Plan {
+    _id: string;
+    name: string;
+    slug: string;
+    description: string;
+    price: number;
+    currency: string;
+    interval: "month" | "year";
+    limits: PlanLimits;
+    features: string[];
+    isActive: boolean;
+    isDefault: boolean;
+    subscriberCount?: number;
+}
+
+export interface AdminTotals {
+    users: number;
+    blockedUsers: number;
+    projects: number;
+    liveProjects: number;
+    deployments: number;
+    successfulDeployments: number;
+    failedDeployments: number;
+    machines: number;
+    readyMachines: number;
+    activePlans: number;
+    requests: number;
+    trafficBytes: number;
+    storageBytes: number;
+}
+
+export interface AdminOverview {
+    totals: AdminTotals;
+    deploymentsTrend: Array<{
+        _id: string;
+        total: number;
+        success: number;
+        failed: number;
+    }>;
+    trafficByProject: Array<{
+        _id: string;
+        username: string;
+        type: string;
+        url: string;
+        status: string;
+        requests: number;
+        bytes: number;
+        size_bytes: number;
+    }>;
+    recentDeployments: Deployment[];
+    recentUsers: IUser[];
+}
+
+export interface AdminUser extends IUser {
+    projectCount: number;
+    liveProjectCount: number;
+    trafficBytes: number;
+}
+
+export interface AdminProject {
+    _id: string;
+    name: string;
+    username: string;
+    clone_url: string;
+    branch: string;
+    type: ProjectType;
+    status: ProjectStatus;
+    production_url: string;
+    version: string;
+    auto_deploy: boolean;
+    last_deployed_at?: string;
+    stats?: ProjectStats;
+    deploymentCount?: number;
+    updatedAt?: string;
+    createdAt?: string;
+}
+
+export interface AdminSettings {
+    _id?: string;
+    emailNotifications: boolean;
+    deploymentAlerts: boolean;
+    securityAlerts: boolean;
+    maintenanceMode: boolean;
+    allowSignups: boolean;
+    requireEmailVerification: boolean;
+    platformName: string;
+    platformUrl: string;
+}
+
+export interface Paginated<T> {
+    data: T[];
+    pagination: {
+        total: number;
+        page: number;
+        limit: number;
+        pages: number;
+    };
 }
 
 export interface Author {
@@ -255,12 +507,20 @@ export interface LastCommit {
 
 export interface Deployment {
     _id: string;
+    project?: string;
     project_name: string;
     version: string;
     status: DeploymentStatus;
+    trigger?: DeploymentTrigger;
+    branch?: string;
+    commit_sha?: string;
+    username?: string;
+    duration_ms?: number;
+    logs?: string;
+    error?: string;
     createdAt: string;
     updatedAt: string;
-    last_commit: LastCommit;
+    last_commit?: LastCommit;
 }
 
 export interface DeploymentResult {
@@ -327,10 +587,12 @@ export interface ProjectMetrics {
 export interface AuthContextType {
     user: IUser | null;
     loading: boolean;
+    initializing: boolean;
     error: string | null;
     isAuthenticated: boolean;
     isAdmin: boolean;
     repos: RepositoryCardData[];
+    login: (username: string, password: string) => Promise<IUser>;
     logout: () => Promise<void>;
 }
 
@@ -390,6 +652,16 @@ export type ThemeProviderState = {
 export interface ProjectDetailsResponse {
     project: ProjectDetailsData;
     deployments: Deployment[];
+    machine?: Machine | null;
+    webhook?: {
+        url: string;
+        secret: string;
+        auto_deploy: boolean;
+        branch: string;
+        verified?: boolean;
+        verified_at?: string | null;
+    };
+    stats?: ProjectStats;
 }
 
 // ============================================================================

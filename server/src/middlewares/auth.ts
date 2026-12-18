@@ -2,6 +2,7 @@ import { Response, NextFunction } from "express";
 import Jwt, { JwtPayload } from "jsonwebtoken";
 import { AuthRequest } from "../types";
 import env from "../config/env";
+import User from "../models/User";
 
 export const authMiddleware = async (
   req: AuthRequest,
@@ -21,12 +22,31 @@ export const authMiddleware = async (
       return res.status(401).json({ error: "Invalid token" });
     }
 
+    const dbUser = await User.findOne({ username: decoded.username }).select(
+      "_id username isAdmin blocked plan",
+    );
+
+    if (!dbUser) {
+      return res.status(401).json({ error: "User account no longer exists" });
+    }
+
+    if (dbUser.blocked) {
+      return res.status(403).json({ error: "Account suspended. Contact support." });
+    }
+
     req.user = {
       id: decoded.id,
       name: decoded.name,
       username: decoded.username,
       repos_url: decoded.repos_url,
       avatar_url: decoded.avatar_url,
+    };
+    req.dbUser = {
+      _id: String(dbUser._id),
+      username: dbUser.username,
+      isAdmin: dbUser.isAdmin,
+      blocked: dbUser.blocked,
+      plan: dbUser.plan,
     };
 
     next();

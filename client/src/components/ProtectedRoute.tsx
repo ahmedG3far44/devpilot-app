@@ -3,10 +3,26 @@ import { useAuth } from "@/context/auth/AuthContext";
 
 import Header from "./Header";
 
-const ProtectedRoute = () => {
-  const { isAuthenticated } = useAuth();
+const RouteLoader = () => (
+  <div className="flex min-h-screen items-center justify-center">
+    <span className="h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-foreground" />
+  </div>
+);
 
-  if (!isAuthenticated) return <Navigate to={"/"} />;
+const ProtectedRoute = ({ adminOnly = false }: { adminOnly?: boolean }) => {
+  const { isAuthenticated, isAdmin, initializing } = useAuth();
+
+  if (initializing) return <RouteLoader />;
+
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (adminOnly) {
+    if (!isAdmin) return <Navigate to="/user" replace />;
+    // The admin dashboard renders its own full-height sidebar layout.
+    return <Outlet />;
+  }
+
+  // Admin accounts may only use the dashboard and the landing page.
+  if (isAdmin) return <Navigate to="/" replace />;
 
   return (
     <div className="min-h-screen scroll-smooth overflow-x-clip mx-auto">

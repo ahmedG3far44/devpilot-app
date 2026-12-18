@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 
 import { X } from "lucide-react";
 import { PROCESSING_THRESHOLD } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 
 import { useDeploymentAnimation } from "../hooks/useDeploymentAnimation";
 
@@ -55,21 +56,21 @@ export const Hero = () => {
           </p>
 
           {/* CTA Buttons */}
-          <div className="z-30 flex flex-col sm:flex-row items-center justify-center gap-4 mb-20">
-            <button
+          <div className="z-30 flex flex-col sm:flex-row items-center justify-center gap-3 mb-20">
+            <Button
               onClick={handleGetStarted}
-              className="cursor-pointer w-full sm:w-auto px-8 py-4 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg font-semibold text-lg flex items-center justify-center gap-2 transition-all"
+              className="w-full sm:w-auto"
             >
-              Get Started Free <ArrowRight size={20} aria-hidden="true" />
-            </button>
+              Get Started Free <ArrowRight aria-hidden="true" />
+            </Button>
 
-            <button
+            <Button
+              variant="outline"
               onClick={openVideoPopup}
-              className="cursor-pointer w-full sm:w-auto px-8 py-4 bg-background hover:bg-secondary text-foreground border border-border rounded-lg font-semibold text-lg flex items-center justify-center gap-2 transition-all"
+              className="w-full sm:w-auto"
             >
-              <Play size={18} fill="currentColor" aria-hidden="true" /> Watch
-              Demo
-            </button>
+              <Play fill="currentColor" aria-hidden="true" /> Watch Demo
+            </Button>
           </div>
 
           {/* Terminal Animation */}
@@ -176,7 +177,7 @@ export const DeploymentTerminal = memo<DeploymentTerminalProps>(
               aria-hidden="true"
             />
             <div className="ml-4 text-xs font-mono text-muted-foreground">
-              devpilot --deploy my-awesome-app
+              prodpilot --deploy my-awesome-app
             </div>
           </div>
 

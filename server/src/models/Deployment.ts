@@ -1,4 +1,4 @@
-import mongoose, {Schema} from "mongoose";
+import mongoose, {Document, Schema} from "mongoose";
 
 export interface IAuthor {
     name: string;
@@ -8,18 +8,30 @@ export interface IAuthor {
 }
 
 
-export interface ICommit extends Document {
+export interface ICommit extends Document<mongoose.Types.ObjectId> {
     sha: string;
     author: IAuthor;
     commit_date: Date;
     message: string;
 }
 
-export interface IDeployment extends Document {
+export type DeploymentStatus = 'success' | 'failed' | 'pending';
+export type DeploymentTrigger = 'manual' | 'redeploy' | 'webhook' | 'env-sync';
+
+export interface IDeployment extends Document<mongoose.Types.ObjectId> {
+    project?: mongoose.Types.ObjectId;
     project_name: string;
     version: string;
-    status: 'success' | 'failed';
-    last_commit: ICommit;
+    status: DeploymentStatus;
+    last_commit?: ICommit;
+    commit_sha?: string;
+    branch?: string;
+    trigger: DeploymentTrigger;
+    username?: string;
+    user?: mongoose.Types.ObjectId;
+    duration_ms?: number;
+    logs?: string;
+    error?: string;
     created_at?: Date;
     updated_at?: Date;
 }
@@ -71,6 +83,10 @@ const CommitSchema = new Schema<ICommit>({
 
 
 const DeploymentSchema = new Schema<IDeployment>({
+    project: {
+        type: Schema.Types.ObjectId,
+        ref: 'Project'
+    },
     project_name: {
         type: String,
         required: true,
@@ -80,20 +96,53 @@ const DeploymentSchema = new Schema<IDeployment>({
         type: String,
         required: true,
         trim: true,
-        default: '1.0.0'
+        default: 'v1.0.0'
     },
 
     status: {
         type: String,
         enum: [
-            'success', 'failed'
+            'success', 'failed', 'pending'
         ],
         required: true
     },
     last_commit: {
         type: CommitSchema
+    },
+    commit_sha: {
+        type: String,
+        trim: true
+    },
+    branch: {
+        type: String,
+        trim: true
+    },
+    trigger: {
+        type: String,
+        enum: ['manual', 'redeploy', 'webhook', 'env-sync'],
+        default: 'manual'
+    },
+    username: {
+        type: String,
+        trim: true
+    },
+    user: {
+        type: Schema.Types.ObjectId,
+        ref: 'User'
+    },
+    duration_ms: {
+        type: Number
+    },
+    logs: {
+        type: String
+    },
+    error: {
+        type: String
     }
 }, {timestamps: true});
+
+DeploymentSchema.index({project: 1, createdAt: -1});
+DeploymentSchema.index({project_name: 1, createdAt: -1});
 
 
 const Deployment = mongoose.model<IDeployment>('Deployment', DeploymentSchema);

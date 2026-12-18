@@ -46,7 +46,7 @@ const FeatureGrid: React.FC = () => {
       <div className="max-w-7xl mx-auto">
         <div className="text-center mb-16">
           <h2 className="text-3xl md:text-5xl font-bold mb-4 tracking-tight text-foreground">Everything you need to <span className="italic">scale</span></h2>
-          <p className="text-muted-foreground max-w-2xl mx-auto">DevPilot provides all the tools developers need to build, deploy, and monitor production-ready applications.</p>
+          <p className="text-muted-foreground max-w-2xl mx-auto">ProdPilot provides all the tools developers need to build, deploy, and monitor production-ready applications.</p>
         </div>
 
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">

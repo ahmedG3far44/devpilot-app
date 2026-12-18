@@ -13,12 +13,14 @@ export function useDeploymentLogs(projectId: string | undefined) {
     const [isConnected, setIsConnected] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const eventSourceRef = useRef<EventSource | null>(null);
+    const completedRef = useRef(false);
 
     const connect = useCallback(() => {
         if (!projectId || eventSourceRef.current) return;
 
         setError(null);
-        
+        completedRef.current = false;
+
         const eventSource = new EventSource(
             `${BASE_URL}/deployment/${projectId}/logs/stream`,
             { withCredentials: true }
@@ -27,7 +29,6 @@ export function useDeploymentLogs(projectId: string | undefined) {
 
         eventSource.onopen = () => {
             setIsConnected(true);
-            setLogs(prev => [...prev, { message: 'Connected to log stream' }]);
         };
 
         eventSource.onmessage = (event) => {
@@ -43,22 +44,21 @@ export function useDeploymentLogs(projectId: string | undefined) {
             }
         };
 
-        eventSource.addEventListener('connected', () => {
-            setLogs(prev => [...prev, { message: 'Stream connected' }]);
-        });
-
         eventSource.addEventListener('complete', () => {
-            setLogs(prev => [...prev, { message: 'Log stream complete' }]);
-        });
-
-        eventSource.onerror = (err) => {
-            console.error('SSE Error:', err);
-            setError('Connection lost');
+            completedRef.current = true;
             setIsConnected(false);
             eventSource.close();
             eventSourceRef.current = null;
-            
-            // Try to reconnect after 3 seconds
+        });
+
+        eventSource.onerror = () => {
+            setIsConnected(false);
+            eventSource.close();
+            eventSourceRef.current = null;
+
+            if (completedRef.current) return;
+
+            setError('Connection lost, retrying...');
             setTimeout(() => {
                 if (!eventSourceRef.current) {
                     connect();
@@ -80,6 +80,7 @@ export function useDeploymentLogs(projectId: string | undefined) {
     }, []);
 
     useEffect(() => {
+        setLogs([]);
         connect();
         return () => disconnect();
     }, [connect, disconnect]);

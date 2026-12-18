@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Analytics } from "@vercel/analytics/react";
 
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -9,7 +9,16 @@ const UserPage = lazy(() => import("./pages/user"));
 const Success = lazy(() => import("./pages/success"));
 const NotFoundPage = lazy(() => import("./pages/error"));
 const Dashboard = lazy(() => import("./pages/dashboard"));
+const AdminInsights = lazy(() => import("./pages/admin/insights"));
+const AdminUsers = lazy(() => import("./pages/admin/users"));
+const AdminUserDetail = lazy(() => import("./pages/admin/user-detail"));
+const AdminProjects = lazy(() => import("./pages/admin/projects"));
+const AdminProjectDetail = lazy(() => import("./pages/admin/project-detail"));
+const AdminMachines = lazy(() => import("./pages/admin/machines"));
+const AdminPlans = lazy(() => import("./pages/admin/plans"));
+const AdminSettings = lazy(() => import("./pages/admin/settings"));
 const ProjectsPage = lazy(() => import("./pages/projects"));
+const MachinesPage = lazy(() => import("./pages/machines"));
 const DeploymentDetails = lazy(() => import("./pages/deployments-details"));
 const DeploymentProjectForm = lazy(
   () => import("./components/DeploymentProjectForm"),
@@ -39,6 +48,7 @@ const App = () => {
           <Route path="/" element={<ProtectedRoute />}>
             <Route path="user" element={<UserPage />} />
             <Route path="projects" element={<ProjectsPage />} />
+            <Route path="machines" element={<MachinesPage />} />
             <Route
               path="deploy/:repoName"
               element={<DeploymentProjectForm />}
@@ -51,10 +61,21 @@ const App = () => {
           </Route>
 
           {/* Admin Protected Routes */}
-          <Route path="dashboard" element={<Dashboard />}>
-            <Route path="insights" element={<h1>Admin Insights Page </h1>} />
-            <Route path="users" element={<h1>Manage Users Page </h1>} />
-            <Route path="settings" element={<h1>Settings Page </h1>} />
+          <Route path="/dashboard" element={<ProtectedRoute adminOnly />}>
+            <Route element={<Dashboard />}>
+              <Route index element={<Navigate to="insights" replace />} />
+              <Route path="insights" element={<AdminInsights />} />
+              <Route path="users" element={<AdminUsers />} />
+              <Route path="users/:userId" element={<AdminUserDetail />} />
+              <Route path="projects" element={<AdminProjects />} />
+              <Route
+                path="projects/:projectId"
+                element={<AdminProjectDetail />}
+              />
+              <Route path="machines" element={<AdminMachines />} />
+              <Route path="plans" element={<AdminPlans />} />
+              <Route path="settings" element={<AdminSettings />} />
+            </Route>
           </Route>
         </Routes>
       </Suspense>

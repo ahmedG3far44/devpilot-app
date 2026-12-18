@@ -10,7 +10,9 @@ import {
     startProject,
     stopProject,
     streamDeploymentLogs,
-    syncProjectEnv
+    streamProjectEvents,
+    syncProjectEnv,
+    toggleAutoDeploy
 } from '../controllers/deployment.controller';
 import {getProjectsList} from '../controllers/project.controller';
 
@@ -43,10 +45,16 @@ router.post('/:project_id/start', authMiddleware, startProject);
 // sync environment variables
 router.post('/:project_id/sync', authMiddleware, syncProjectEnv);
 
+// enable/disable auto deploy from the project branch
+router.patch('/:project_id/auto-deploy', authMiddleware, toggleAutoDeploy);
+
 // get project metrics (CPU, memory, uptime)
 router.get('/:project_id/metrics', authMiddleware, getProjectMetrics);
 
 // stream deployment logs (SSE)
 router.get('/:project_id/logs/stream', authMiddleware, streamDeploymentLogs);
+
+// stream real-time webhook & redeploy events (SSE)
+router.get('/:project_id/events', authMiddleware, streamProjectEvents);
 
 export default router;

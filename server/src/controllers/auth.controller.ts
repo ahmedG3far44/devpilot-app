@@ -1,12 +1,29 @@
 import dotenv from "dotenv";
 import { Request, Response, CookieOptions } from "express";
+import { z } from "zod";
 
 import env from "../config/env";
 import jwt from "jsonwebtoken";
-import User from "../models/User";
+import User, { IUser } from "../models/User";
+import Plan from "../models/Plan";
 import { AuthRequest } from "../types";
+import { verifyPassword } from "../utils/password";
 
 dotenv.config();
+
+const sessionCookieOptions: CookieOptions = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "none",
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+};
+
+function publicUser(user: IUser) {
+  const object = user.toObject() as Record<string, unknown>;
+  delete object.passwordHash;
+  delete object.__v;
+  return object;
+}
 
 export const githubCallback = async (req: Request, res: Response) => {
   try {
@@ -50,22 +67,53 @@ export const githubCallback = async (req: Request, res: Response) => {
     });
     const githubUser = await userResponse.json();
 
-    const user = await User.findOne({ username: githubUser.login });
-
     const { id, name, login, avatar_url, repos_url, location, bio, email } =
       githubUser;
 
-    if (!user) {
+    // GitHub omits the email when the user keeps it private. Never store an
+    // empty string: the unique+sparse index still indexes "", so the second
+    // such account would fail with E11000 duplicate key.
+    const normalizedEmail = typeof email === "string" ? email.trim() : "";
+
+    const existingUser = await User.findOne({
+      $or: [{ githubId: id }, { username: login }],
+    });
+
+    if (existingUser?.blocked) {
+      return res.redirect(`${env.CLIENT_URL}/login?auth=blocked`);
+    }
+
+    let isAdmin = false;
+
+    if (!existingUser) {
+      const defaultPlan = await Plan.findOne({ isDefault: true });
       await User.create({
         githubId: id,
+        name,
         username: login,
-        email: email || "",
+        ...(normalizedEmail ? { email: normalizedEmail } : {}),
         avatar_url,
         repos_url,
         location,
         bio,
+        plan: defaultPlan?._id,
+        lastLoginAt: new Date(),
       });
       console.log("New user created in the database!!");
+    } else {
+      existingUser.githubId = id;
+      existingUser.username = login;
+      existingUser.name = name || existingUser.name;
+      if (normalizedEmail) {
+        existingUser.email = normalizedEmail;
+      }
+      existingUser.avatar_url = avatar_url;
+      existingUser.repos_url = repos_url;
+      existingUser.location = location;
+      existingUser.bio = bio;
+      existingUser.lastLoginAt = new Date();
+      await existingUser.save();
+      isAdmin = existingUser.isAdmin;
     }
 
     const jwtToken = jwt.sign(
@@ -82,25 +130,76 @@ export const githubCallback = async (req: Request, res: Response) => {
       { expiresIn: "7d" },
     );
 
-    const cookieOptions: CookieOptions = {
-      httpOnly: true,
-      secure: true,
-      sameSite: "none",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    };
+    res.cookie("session", jwtToken, sessionCookieOptions);
+    res.cookie("access_token", access_token, sessionCookieOptions);
 
-    res.cookie("session", jwtToken, cookieOptions);
-    res.cookie("access_token", access_token, cookieOptions);
-
-    const clientUrls = env.CLIENT_URL;
-    const redirectUrl = clientUrls;
-
-    return res.redirect(`${redirectUrl}/user`);
+    return res.redirect(
+      `${env.CLIENT_URL}${isAdmin ? "/dashboard" : "/user"}`,
+    );
   } catch (error) {
     console.error("GitHub auth error:", (error as Error).message);
     res
       .status(500)
       .json({ error: "GitHub authentication failed. Please try again" });
+  }
+};
+
+const passwordLoginSchema = z.object({
+  username: z.string().trim().min(1),
+  password: z.string().min(1),
+});
+
+export const passwordLogin = async (req: Request, res: Response) => {
+  const parsed = passwordLoginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res
+      .status(400)
+      .json({ error: "Username and password are required" });
+  }
+
+  const { username, password } = parsed.data;
+
+  try {
+    const user = await User.findOne({ username }).select("+passwordHash");
+
+    if (!user || !user.passwordHash) {
+      return res.status(401).json({ error: "Invalid username or password" });
+    }
+
+    if (!verifyPassword(password, user.passwordHash)) {
+      return res.status(401).json({ error: "Invalid username or password" });
+    }
+
+    if (user.blocked) {
+      return res
+        .status(403)
+        .json({ error: "Account suspended. Contact support." });
+    }
+
+    const lastLoginAt = new Date();
+    await User.updateOne({ _id: user._id }, { $set: { lastLoginAt } });
+    user.lastLoginAt = lastLoginAt;
+
+    const jwtToken = jwt.sign(
+      {
+        id: user.githubId,
+        name: user.name,
+        username: user.username,
+        avatar_url: user.avatar_url,
+        repos_url: user.repos_url,
+        location: user.location,
+        bio: user.bio,
+      },
+      env.JWT_SECRET!,
+      { expiresIn: "7d" },
+    );
+
+    res.cookie("session", jwtToken, sessionCookieOptions);
+
+    return res.json({ success: true, user: publicUser(user) });
+  } catch (error) {
+    console.error("Password login error:", (error as Error).message);
+    return res.status(500).json({ error: "Login failed. Please try again" });
   }
 };
 

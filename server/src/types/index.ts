@@ -19,12 +19,14 @@ export const DeployEnvironmentSchema = z.object({
 
 export const SyncEnvSchema = z.object({
     environments: z.array(DeployEnvironmentSchema),
+    rebuild: z.boolean().optional(),
+    version_bump: z.enum(['major', 'minor', 'patch']).optional(),
 });
 
 export const RedeploySchema = z.object({
     branch: z.string().trim().optional(),
     package_manager: z.enum(
-        ['n/a', 'npm', 'pnpm', 'yarn']
+        ['n/a', 'npm', 'pnpm', 'yarn', 'bun']
     ).optional(),
     main_dir: z.string().trim().optional(),
     run_script: z.string().trim().optional(),
@@ -42,7 +44,7 @@ export const deploySchema = z.object({
     description: z.string().optional(),
     type: ProjectTypeSchema,
     package_manager: z.enum(
-        ['n/a', 'npm', 'pnpm', 'yarn']
+        ['n/a', 'npm', 'pnpm', 'yarn', 'bun']
     ).default('n/a'),
     main_dir: z.string().optional(),
     environments: z.array(DeployEnvironmentSchema).optional(),
@@ -52,7 +54,9 @@ export const deploySchema = z.object({
     is_deployed: z.boolean().optional(),
     status: ProjectStatus.default('failed'),
     build_script: z.string().optional(),
-    production_url: z.string().url().optional()
+    production_url: z.string().url().optional(),
+    machine: z.string().optional(),
+    auto_deploy: z.boolean().optional(),
 });
 
 
@@ -70,8 +74,17 @@ export interface IUser {
   username:string;
 }
 
+export interface SessionUser {
+  _id: string;
+  username: string;
+  isAdmin: boolean;
+  blocked: boolean;
+  plan?: unknown;
+}
+
 export interface AuthRequest extends Request {
   user?: IUser;
+  dbUser?: SessionUser;
 }
 
 export interface CreateDeploymentDTO {

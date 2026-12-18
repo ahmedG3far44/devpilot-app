@@ -1,4 +1,5 @@
-import mongoose, {Schema} from "mongoose";
+import crypto from "crypto";
+import mongoose, {Document, Schema} from "mongoose";
 
 
 export interface IEnvironment {
@@ -7,11 +8,18 @@ export interface IEnvironment {
     value: string;
 }
 
-export type ProjectStatus = 'active' | 'failed' | 'stopped';
-export type PackageManager = 'n/a' | 'npm' | 'pnpm' | 'yarn';
+export interface IProjectStats {
+    requests?: number;
+    bytes?: number;
+    size_bytes?: number;
+    updated_at?: Date;
+}
+
+export type ProjectStatus = 'active' | 'failed' | 'stopped' | 'pending';
+export type PackageManager = 'n/a' | 'npm' | 'pnpm' | 'yarn' | 'bun';
 export type ProjectTypes = 'express' | 'nest' | 'next' | 'react' | 'static';
 
-export interface IProject extends Document {
+export interface IProject extends Document<mongoose.Types.ObjectId> {
     name: string;
     clone_url: string;
     branch: string;
@@ -25,11 +33,19 @@ export interface IProject extends Document {
     status: ProjectStatus;
     is_deployed: boolean;
     environments: IEnvironment[];
-    user: mongoose.Types.ObjectId;
+    user?: mongoose.Types.ObjectId;
     command: string;
     username: string;
     production_url: string;
     version?: string;
+    machine?: mongoose.Types.ObjectId;
+    auto_deploy: boolean;
+    webhook_secret: string;
+    webhook_verified_at?: Date;
+    last_commit_sha?: string;
+    last_deployed_at?: Date;
+    deploying?: boolean;
+    stats?: IProjectStats;
     created_at?: Date;
     updated_at?: Date;
 }
@@ -52,12 +68,18 @@ const EnvironmentSchema = new Schema<IEnvironment>({
 }, {_id: false});
 
 
+const StatsSchema = new Schema<IProjectStats>({
+    requests: {type: Number, default: 0},
+    bytes: {type: Number, default: 0},
+    size_bytes: {type: Number, default: 0},
+    updated_at: {type: Date}
+}, {_id: false});
+
 const ProjectSchema = new Schema<IProject>({
     name: {
         type: String,
         required: true,
-        trim: true,
-        unique: true
+        trim: true
     },
     clone_url: {
         type: String,
@@ -101,7 +123,7 @@ const ProjectSchema = new Schema<IProject>({
     package_manager: {
         type: String,
         enum: [
-            'n/a', 'npm', 'pnpm', 'yarn'
+            'n/a', 'npm', 'pnpm', 'yarn', 'bun'
         ],
         default: 'n/a',
         required: true
@@ -120,7 +142,7 @@ const ProjectSchema = new Schema<IProject>({
     status: {
         type: String,
         enum: [
-            'active', 'failed', 'stopped'
+            'active', 'failed', 'stopped', 'pending'
         ],
         default: 'stopped',
         required: true
@@ -151,15 +173,47 @@ const ProjectSchema = new Schema<IProject>({
     version: {
         type: String,
         required: true,
-        default: '1.0.0',
+        default: 'v1.0.0',
         trim: true
     },
     production_url: {
         type: String,
         required: true,
         trim: true
+    },
+    machine: {
+        type: Schema.Types.ObjectId,
+        ref: 'Machine'
+    },
+    auto_deploy: {
+        type: Boolean,
+        default: false
+    },
+    webhook_secret: {
+        type: String,
+        required: true,
+        default: () => crypto.randomBytes(24).toString('hex')
+    },
+    webhook_verified_at: {
+        type: Date
+    },
+    last_commit_sha: {
+        type: String,
+        trim: true
+    },
+    last_deployed_at: {
+        type: Date
+    },
+    deploying: {
+        type: Boolean,
+        default: false
+    },
+    stats: {
+        type: StatsSchema
     }
 }, {timestamps: true});
+
+ProjectSchema.index({username: 1, name: 1}, {unique: true});
 
 
 const Project = mongoose.model<IProject>('Project', ProjectSchema);
