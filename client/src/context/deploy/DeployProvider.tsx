@@ -64,38 +64,28 @@ const DeployProvider: FC<PropsWithChildren> = ({ children }) => {
         setLogs((prev) => [...prev, buffer]);
       }
 
-      const projectId =
-        fullText.match(/PROJECT_ID:([^\n]+)/)?.[1]?.trim() ?? "";
-      const productionUrl =
-        fullText.match(/PRODUCTION_URL:([^\n]+)/)?.[1]?.trim() ?? "";
-      const version = fullText.match(/VERSION:([^\n]+)/)?.[1]?.trim();
+      // The API writes this final block only after saving the project and its deployment.
+      const confirmation = /(?:^|\n)DEPLOY_STATUS:SUCCESS\r?\nPROJECT_ID:([a-f0-9]{24})\r?\nVERSION:([^\r\n]+)\r?\nPRODUCTION_URL:([^\r\n]+)\s*$/i.exec(fullText);
       const errMatch = fullText.match(/^ERR:\s*(.+)$/m)?.[1]?.trim();
+      const deployFailed = /^DEPLOY_STATUS:FAILED\s*$/m.test(fullText);
 
-      const report = tryParseReport(fullText);
-      const deployFailed = fullText.includes("DEPLOY_STATUS:FAILED");
-      const deploySucceeded = fullText.includes("DEPLOY_STATUS:SUCCESS");
-
-      if (report) {
-        setDeploymentResult({
-          ...report,
-          projectId: projectId || report.projectId,
-          url: report.url || productionUrl || undefined,
-        });
-      } else if (deploySucceeded && !deployFailed && projectId) {
-        setLogs((prev) => [
-          ...prev,
-          version ? `> Deployed ${version}` : "> Deployment finished",
-        ]);
+      if (confirmation && !deployFailed) {
+        const [, projectId, version, productionUrl] = confirmation;
+        setLogs((prev) => [...prev, `> Deployed ${version}`]);
         setDeploymentResult({
           status: "success",
           projectId,
-          url: productionUrl || undefined,
+          url: productionUrl.trim(),
         });
       } else {
+        const report = tryParseReport(fullText);
+        const errorReport = report?.status === "error" ? report : undefined;
         setDeploymentResult({
           status: "error",
+          error_step: errorReport?.error_step,
           message:
             errMatch ||
+            errorReport?.message ||
             (deployFailed
               ? "Deployment failed. Check the logs above for details."
               : "Deployment ended without success confirmation. Check the logs above."),

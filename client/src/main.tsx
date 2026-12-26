@@ -4,7 +4,6 @@ import { ThemeProvider } from "@/components/theme-provider";
 
 import App from "./App.tsx";
 import AuthProvider from "./context/auth/AuthProvider.tsx";
-import DeployProvider from "./context/deploy/DeployProvider.tsx";
 
 import "./index.css";
 
@@ -12,9 +11,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
       <AuthProvider>
-        <DeployProvider>
-          <App />
-        </DeployProvider>
+        <App />
       </AuthProvider>
     </ThemeProvider>
   </StrictMode>

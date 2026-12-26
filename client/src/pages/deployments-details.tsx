@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Seo from "@/components/Seo";
 import { DeploymentDetailsSkeleton } from "@/components/PageSkeletons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -64,6 +64,7 @@ import { formatProjectPort } from "@/lib/format";
 import { useProject } from "@/context/projects/ProjectsContext";
 import { useNavigate, useParams } from "react-router-dom";
 import DeploymentLogs from "@/components/DeploymentLogs";
+import { WebhookDeploymentTerminal } from "@/components/WebhookDeploymentTerminal";
 import { ThemeImage } from "@/components/DeploymentProjectForm";
 import type {
   Deployment,
@@ -123,10 +124,13 @@ function DeploymentDetailsPage({ projectId }: { projectId: string }) {
   const [isRedeploying, setIsRedeploying] = useState(false);
 
   const [newEnvKey, setNewEnvKey] = useState("");
+  const projectRequest = useRef(0);
 
   async function fetchProjectDetails() {
+    const request = ++projectRequest.current;
     try {
       const data = await getProjectDetailsById(projectId);
+      if (request !== projectRequest.current) return;
       if (data?.project) {
         setProjectData(data.project);
         setDeployments(data.deployments || []);
@@ -137,6 +141,7 @@ function DeploymentDetailsPage({ projectId }: { projectId: string }) {
         setLoadFailed(true);
       }
     } catch (error) {
+      if (request !== projectRequest.current) return;
       setLoadFailed(true);
       console.error("Failed to fetch project details:", error);
     }
@@ -162,11 +167,12 @@ function DeploymentDetailsPage({ projectId }: { projectId: string }) {
 
   const isAnyRedeploying =
     isRedeploying || Boolean(activeDeployment) || Boolean(projectData?.deploying);
+  const webhookDeployment = activeDeployment?.trigger === "webhook" ? activeDeployment : null;
 
   const showingLocalRedeploy =
     isRedeploying || redeployLogs.length > 0 || Boolean(redeployResult);
   const showingBackgroundRedeploy =
-    !showingLocalRedeploy &&
+    !webhookDeployment && !showingLocalRedeploy &&
     (Boolean(activeDeployment) || liveLogs.length > 0 || Boolean(liveResult));
 
   const displayedLogs = showingLocalRedeploy ? redeployLogs : liveLogs;
@@ -176,6 +182,13 @@ function DeploymentDetailsPage({ projectId }: { projectId: string }) {
   const displayedLogsResult = showingLocalRedeploy
     ? redeployResult
     : liveResult;
+
+  useEffect(() => {
+    if (webhookDeployment && !isRedeploying) {
+      setRedeployLogs([]);
+      setRedeployResult(null);
+    }
+  }, [webhookDeployment, isRedeploying]);
 
   const confirmDelete = async () => {
     try {
@@ -364,12 +377,21 @@ function DeploymentDetailsPage({ projectId }: { projectId: string }) {
       />
 
       <LiveActivityBanner
-        activeDeployment={activeDeployment}
-        bannerEvent={bannerEvent}
+        activeDeployment={webhookDeployment ? null : activeDeployment}
+        bannerEvent={webhookDeployment ? null : bannerEvent}
         onDismiss={dismissBanner}
       />
 
-      {(showingLocalRedeploy || showingBackgroundRedeploy) && (
+      {webhookDeployment && (
+        <WebhookDeploymentTerminal
+          key={webhookDeployment.deploymentId}
+          deployment={webhookDeployment}
+          logs={liveLogs}
+          connected={eventsConnected}
+        />
+      )}
+
+      {!webhookDeployment && (showingLocalRedeploy || showingBackgroundRedeploy) && (
         <div className="container mx-auto pt-6">
           <DeploymentLogs
             logs={displayedLogs}
@@ -969,9 +991,7 @@ function LiveActivityBanner({
 }) {
   if (activeDeployment) {
     const title =
-      activeDeployment.trigger === "webhook"
-        ? `GitHub Webhook triggered redeploy (${activeDeployment.version})`
-        : activeDeployment.trigger === "env-sync"
+      activeDeployment.trigger === "env-sync"
           ? `Environment sync redeploying (${activeDeployment.version})`
           : `Redeploying ${activeDeployment.version}`;
 
@@ -1882,7 +1902,7 @@ function DeploymentHistory({
                 </div>
               </div>
 
-              <div className="flex-1 space-y-1.5">
+              <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium">
@@ -1967,6 +1987,14 @@ function DeploymentHistory({
                       <div className="mt-2 rounded border border-red-500/30 bg-red-500/10 p-2 font-mono text-[11px] font-normal text-red-600 dark:text-red-400">
                         {deployment.error}
                       </div>
+                    )}
+                    {deployment.logs && (
+                      <details className="mt-2 rounded-md border" onClick={(event) => event.stopPropagation()}>
+                        <summary className="cursor-pointer px-2 py-1.5 font-medium">Build logs</summary>
+                        <pre className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-words border-t bg-muted/30 p-2 font-mono text-xs">
+                          {deployment.logs}
+                        </pre>
+                      </details>
                     )}
                   </div>
                 )}

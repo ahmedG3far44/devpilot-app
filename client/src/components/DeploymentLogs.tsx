@@ -14,7 +14,7 @@ import {
   Rocket,
   ChevronRight,
 } from "lucide-react";
-import type { DeploymentLogsProps, DeploymentResult } from "@/types";
+import type { DeploymentLogsProps } from "@/types";
 import { Button } from "@/components/ui/button";
 
 const DeploymentLogs: React.FC<DeploymentLogsProps> = ({
@@ -22,17 +22,19 @@ const DeploymentLogs: React.FC<DeploymentLogsProps> = ({
   isDeploying,
   projectName = "my-awesome-app",
   result,
+  celebrateSuccess = false,
   onReset,
 }) => {
   const navigate = useNavigate();
-  const logsEndRef = useRef<HTMLDivElement>(null);
+  const logViewport = useRef<HTMLDivElement>(null);
   const [isExpanded, setIsExpanded] = useState(false);
 
   useEffect(() => {
-    if (logsEndRef.current) {
-      logsEndRef.current.scrollIntoView({ behavior: "smooth" });
+    const element = logViewport.current;
+    if (element && isExpanded) {
+      element.scrollTop = element.scrollHeight;
     }
-  }, [logs]);
+  }, [logs, isExpanded]);
 
   useEffect(() => {
     if (isDeploying) {
@@ -46,39 +48,20 @@ const DeploymentLogs: React.FC<DeploymentLogsProps> = ({
     }
   }, [result]);
 
-  const confettiFiredRef = useRef<DeploymentResult | null>(null);
+  const confirmedProjectId = result?.status === "success" ? result.projectId : undefined;
 
   useEffect(() => {
-    if (result?.status === "success" && confettiFiredRef.current !== result) {
-      confettiFiredRef.current = result;
-      confetti({
-        particleCount: 140,
-        spread: 100,
-        startVelocity: 45,
-        origin: { y: 0.6 },
-        zIndex: 9999,
-      });
-      setTimeout(() => {
-        confetti({
-          particleCount: 80,
-          angle: 60,
-          spread: 70,
-          origin: { x: 0, y: 0.7 },
-          zIndex: 9999,
-        });
-        confetti({
-          particleCount: 80,
-          angle: 120,
-          spread: 70,
-          origin: { x: 1, y: 0.7 },
-          zIndex: 9999,
-        });
-      }, 250);
-    }
-    if (!result) {
-      confettiFiredRef.current = null;
-    }
-  }, [result]);
+    if (!celebrateSuccess || isDeploying || !confirmedProjectId) return;
+    void confetti({
+      particleCount: 140,
+      spread: 100,
+      startVelocity: 45,
+      origin: { y: 0.6 },
+      zIndex: 9999,
+      disableForReducedMotion: true,
+    });
+    return () => { confetti.reset(); };
+  }, [celebrateSuccess, isDeploying, confirmedProjectId]);
 
   const getLogIcon = (line: string) => {
     if (
@@ -151,7 +134,7 @@ const DeploymentLogs: React.FC<DeploymentLogsProps> = ({
         <div className="overflow-hidden">
           <div className="p-4 pt-0 space-y-4">
             {logs.length > 0 && (
-              <div className="font-mono text-sm bg-muted/30 rounded-b-lg p-4 max-h-[50vh] overflow-y-auto">
+              <div ref={logViewport} className="font-mono text-sm bg-muted/30 rounded-b-lg p-4 max-h-[50vh] overflow-y-auto overscroll-contain">
                 <div className="mb-3 flex items-center gap-2 text-green-600">
                   <span>$</span>
                   <span className="text-blue-500">vibe deploy</span>
@@ -180,7 +163,6 @@ const DeploymentLogs: React.FC<DeploymentLogsProps> = ({
                     </div>
                   )}
                 </div>
-                <div ref={logsEndRef} />
               </div>
             )}
 

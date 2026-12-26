@@ -3,6 +3,7 @@ import Seo from "./Seo";
 import { Navigate, useParams } from "react-router-dom";
 import { useAuth } from "@/context/auth/AuthContext";
 import { useDeploy } from "@/context/deploy/DeployContext";
+import DeployProvider from "@/context/deploy/DeployProvider";
 import { useProject } from "@/context/projects/ProjectsContext";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -203,9 +204,8 @@ function DirectoryIcon({
   return <Folder size={size} className="flex-shrink-0 text-muted-foreground" />;
 }
 
-const DeploymentProjectForm = () => {
+function DeploymentForm({ repoName }: { repoName?: string }) {
   const { repos } = useAuth();
-  const { repoName } = useParams();
   const { handleDeploy, isDeploying, logs, deploymentResult, resetDeploy } =
     useDeploy();
   const { getProjectsList: refreshProjects } = useProject();
@@ -1708,15 +1708,23 @@ export NEXT_PUBLIC_API_URL="https://api.example.com"`}
             isDeploying={isDeploying}
             projectName={deployedProject?.name as string}
             result={deploymentResult}
+            celebrateSuccess
             onReset={resetDeploy}
           />
         )}
       </div>
     </div>
   );
-};
+}
 
-export default DeploymentProjectForm;
+export default function DeploymentProjectForm() {
+  const { repoName } = useParams();
+  return (
+    <DeployProvider key={repoName}>
+      <DeploymentForm repoName={repoName} />
+    </DeployProvider>
+  );
+}
 
 export function ThemeImage({ size }: { size: number }) {
   return (

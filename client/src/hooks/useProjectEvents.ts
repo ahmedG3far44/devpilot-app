@@ -100,6 +100,7 @@ export function useProjectEvents(
   onProjectChangedRef.current = onProjectChanged;
 
   const logBufferRef = useRef("");
+  const activeIdRef = useRef<string | null>(null);
 
   const dismissBanner = useCallback(() => {
     setBannerEvent(null);
@@ -115,6 +116,7 @@ export function useProjectEvents(
     if (!projectId) return;
 
     logBufferRef.current = "";
+    activeIdRef.current = null;
     setActiveDeployment(null);
     setLiveLogs([]);
     setLiveResult(null);
@@ -143,8 +145,10 @@ export function useProjectEvents(
       }
 
       if (data.type === "init") {
+        const previousId = activeIdRef.current;
         setConnected(true);
         setRecentEvents(data.recentEvents ?? []);
+        activeIdRef.current = data.activeDeployment?.deploymentId ?? null;
         if (data.activeDeployment) {
           const { logs = "", ...info } = data.activeDeployment;
           setActiveDeployment(info);
@@ -152,13 +156,25 @@ export function useProjectEvents(
           if (logs) {
             const lines = logs.split("\n");
             logBufferRef.current = lines.pop() || "";
-            setLiveLogs(lines);
+            setLiveLogs(lines.slice(-2000));
           } else {
             logBufferRef.current = "";
             setLiveLogs([]);
           }
         } else {
           setActiveDeployment(null);
+          if (previousId) {
+            logBufferRef.current = "";
+            setLiveLogs([]);
+            setLiveResult(null);
+            const finished = data.recentEvents?.find((item) =>
+              item.type === "deploy_finished" && item.deploymentId === previousId,
+            );
+            if (finished) {
+              setBannerEvent(finished);
+              onProjectChangedRef.current?.();
+            }
+          }
         }
         return;
       }
@@ -172,6 +188,7 @@ export function useProjectEvents(
 
       if (data.type === "deploy_started") {
         logBufferRef.current = "";
+        activeIdRef.current = data.deploymentId;
         setActiveDeployment({
           deploymentId: data.deploymentId,
           trigger: data.trigger,
@@ -189,26 +206,33 @@ export function useProjectEvents(
       }
 
       if (data.type === "deploy_log") {
+        if (data.deploymentId !== activeIdRef.current) return;
         logBufferRef.current += data.chunk;
         const lines = logBufferRef.current.split("\n");
         logBufferRef.current = lines.pop() || "";
         if (lines.length > 0) {
-          setLiveLogs((prev) => [...prev, ...lines]);
+          setLiveLogs((prev) => [...prev, ...lines].slice(-2000));
         }
         return;
       }
 
       if (data.type === "deploy_finished") {
-        if (logBufferRef.current.trim()) {
+        setRecentEvents((prev) => [data, ...prev].slice(0, 25));
+        if (activeIdRef.current && data.deploymentId !== activeIdRef.current) return;
+        activeIdRef.current = null;
+        if (data.trigger === "webhook") {
+          setLiveLogs([]);
+        } else if (logBufferRef.current.trim()) {
           const tail = logBufferRef.current;
-          logBufferRef.current = "";
           setLiveLogs((prev) => [...prev, tail]);
         }
+        logBufferRef.current = "";
         setActiveDeployment(null);
-        setRecentEvents((prev) => [data, ...prev].slice(0, 25));
         setBannerEvent(data);
         setLiveResult(
-          data.status === "success"
+          data.trigger === "webhook"
+            ? null
+            : data.status === "success"
             ? {
                 status: "success",
                 projectId: data.projectId,

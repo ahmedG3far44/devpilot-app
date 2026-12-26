@@ -539,6 +539,7 @@ export interface DeploymentLogsProps {
     isDeploying: boolean;
     projectName?: string;
     result?: DeploymentResult | null;
+    celebrateSuccess?: boolean;
     onReset?: () => void;
 }
 
