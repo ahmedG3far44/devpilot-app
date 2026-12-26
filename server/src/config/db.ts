@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import env from "./env";
-import { seedDatabase } from "../utils/seed";
+import { seedPlans } from "../utils/seed";
 
 export const connectDatabase = async (): Promise<void> => {
   try {
@@ -10,7 +10,7 @@ export const connectDatabase = async (): Promise<void> => {
 
     console.log("✅ MongoDB connected successfully");
 
-    await seedDatabase();
+    await seedPlans();
 
     mongoose.connection.on("error", (error) => {
       console.error("❌ MongoDB connection error:", error);

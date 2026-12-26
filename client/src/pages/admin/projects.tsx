@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Loader2, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,51 +19,26 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api, formatBytes } from "@/lib/api";
-import type { AdminProject, Paginated } from "@/types";
+import type { AdminProject } from "@/types";
 import {
+  AdminPagination,
   PageHeader,
   StatusBadge,
 } from "@/components/admin/widgets";
+import { AdminTableSkeleton } from "@/components/admin/loading";
+import { useAdminList } from "@/hooks/useAdminList";
 import { formatDate, formatNumber } from "@/lib/format";
 
 export default function AdminProjects() {
-  const [projects, setProjects] = useState<AdminProject[]>([]);
-  const [pagination, setPagination] = useState<
-    Paginated<AdminProject>["pagination"]
-  >({ total: 0, page: 1, limit: 20, pages: 1 });
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
-  const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: String(page),
-        limit: "20",
-        status,
-      });
-      if (search.trim()) params.set("search", search.trim());
-      const result = await api<Paginated<AdminProject>>(
-        `/admin/projects?${params.toString()}`,
-      );
-      setProjects(result.data);
-      setPagination(result.pagination);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load projects");
-    } finally {
-      setLoading(false);
-    }
-  }, [page, search, status]);
-
-  useEffect(() => {
-    const timer = setTimeout(load, search ? 300 : 0);
-    return () => clearTimeout(timer);
-  }, [load, search]);
+  const filters = new URLSearchParams({ status, search: search.trim() });
+  const { result, setPage, loading, error, reload } = useAdminList<AdminProject>(
+    "/admin/projects", filters.toString(), search.trim() ? 300 : 0,
+  );
+  const projects = result?.data ?? [];
 
   const deleteProject = async (project: AdminProject) => {
     if (
@@ -74,11 +49,12 @@ export default function AdminProjects() {
       return;
     }
     setDeletingId(project._id);
+    setActionError(null);
     try {
       await api(`/admin/projects/${project._id}`, { method: "DELETE" });
-      await load();
+      reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Delete failed");
+      setActionError(err instanceof Error ? err.message : "Delete failed");
     } finally {
       setDeletingId(null);
     }
@@ -88,11 +64,11 @@ export default function AdminProjects() {
     <div>
       <PageHeader
         title="Projects"
-        description={`${formatNumber(pagination.total)} projects across all users.`}
+        description={`${formatNumber(result?.pagination.total ?? 0)} projects across all users.`}
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1">
+        <div className="relative min-w-0 flex-1 basis-52">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
@@ -119,13 +95,14 @@ export default function AdminProjects() {
             <SelectItem value="active">Active</SelectItem>
             <SelectItem value="stopped">Stopped</SelectItem>
             <SelectItem value="failed">Failed</SelectItem>
+            <SelectItem value="pending">Pending</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
-      {error && (
+      {(error || actionError) && (
         <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-          {error}
+          {error || actionError}
         </div>
       )}
 
@@ -135,6 +112,7 @@ export default function AdminProjects() {
             <TableRow>
               <TableHead>Project</TableHead>
               <TableHead>Owner</TableHead>
+              <TableHead>Type</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Version</TableHead>
               <TableHead>Deploys</TableHead>
@@ -145,15 +123,11 @@ export default function AdminProjects() {
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow>
-                <TableCell colSpan={8} className="py-12 text-center">
-                  <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
-                </TableCell>
-              </TableRow>
+              <AdminTableSkeleton columns={9} label="Loading projects" />
             ) : projects.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={9}
                   className="py-12 text-center text-muted-foreground"
                 >
                   No projects match these filters
@@ -174,6 +148,7 @@ export default function AdminProjects() {
                     </p>
                   </TableCell>
                   <TableCell className="text-sm">@{project.username}</TableCell>
+                  <TableCell className="capitalize">{project.type}</TableCell>
                   <TableCell>
                     <StatusBadge status={project.status} />
                   </TableCell>
@@ -218,29 +193,7 @@ export default function AdminProjects() {
         </Table>
       </div>
 
-      <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
-        <span>
-          Page {pagination.page} of {Math.max(pagination.pages, 1)}
-        </span>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => setPage((prev) => Math.max(prev - 1, 1))}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= pagination.pages}
-            onClick={() => setPage((prev) => prev + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      </div>
+      {result && <AdminPagination pagination={result.pagination} loading={loading} onPageChange={setPage} />}
       <p className="mt-2 text-xs text-muted-foreground">
         Last updated {formatDate(projects[0]?.updatedAt)}
       </p>

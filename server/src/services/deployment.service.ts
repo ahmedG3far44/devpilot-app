@@ -48,6 +48,15 @@ export interface ExecuteRedeployResult {
 
 const MAX_STORED_LOGS = 64 * 1024;
 
+export function readDeploymentPort(output: string): number {
+  const match = /^DEPLOY_PORT:([0-9]+)$/.exec(output.trim().split(/\r?\n/).slice(-1)[0]);
+  const port = Number(match?.[1]);
+  if (!Number.isInteger(port) || port < 4000 || port > 65535) {
+    throw new Error("The deployment script did not report a valid server port.");
+  }
+  return port;
+}
+
 export function buildEnvString(
   environments: IEnvironment[],
   version: string,
@@ -75,6 +84,7 @@ function buildRedeployCommand(
   scriptsPath: string,
   options: ExecuteRedeployOptions,
   version: string,
+  startOnly = false,
 ): string {
   const environments = options.environments ?? project.environments ?? [];
   const envB64 = Buffer.from(
@@ -84,6 +94,7 @@ function buildRedeployCommand(
 
   return [
     `bash ${shellQuote(`${scriptsPath}/redeploy.sh`)}`,
+    ...(startOnly ? ["--start_only"] : []),
     `--project ${shellQuote(project.name.toLowerCase().trim())}`,
     `--type ${shellQuote(project.type)}`,
     `--branch ${shellQuote(options.branch ?? project.branch ?? "main")}`,
@@ -93,9 +104,13 @@ function buildRedeployCommand(
     `--build_script ${shellQuote(project.build_script ?? "npm run build")}`,
     `--typescript ${shellQuote(String(project.typescript ?? false))}`,
     `--port ${shellQuote(String(project.port ?? ""))}`,
-    `--env ${shellQuote(envB64)}`,
+    ...(startOnly ? [] : [`--env ${shellQuote(envB64)}`]),
     `--domain ${shellQuote(env.DOMAIN || "stacktest.space")}`,
   ].join(" ");
+}
+
+export function buildProjectStartCommand(project: IProject, scriptsPath: string): string {
+  return buildRedeployCommand(project, scriptsPath, { trigger: "manual" }, project.version ?? "", true);
 }
 
 /**
@@ -225,6 +240,8 @@ export async function executeRedeploy(
     exitCode = result.code;
     if (result.code !== 0) {
       failure = result.error.slice(-1000) || `Command exited with ${result.code}`;
+    } else if (project.type !== "static" && project.type !== "react") {
+      project.port = readDeploymentPort(result.output);
     }
   } catch (error) {
     failure = error instanceof Error ? error.message : "Unknown deployment error";

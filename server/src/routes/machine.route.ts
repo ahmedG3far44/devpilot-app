@@ -1,6 +1,7 @@
 import { Router } from "express";
 
 import { authMiddleware } from "../middlewares/auth";
+import { memberMiddleware } from "../middlewares/member";
 import {
   createMachine,
   deleteMachine,
@@ -12,7 +13,7 @@ import {
 
 const router = Router();
 
-router.use(authMiddleware);
+router.use(authMiddleware, memberMiddleware);
 
 router.get("/", listMachines);
 router.post("/", createMachine);

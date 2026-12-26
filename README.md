@@ -1,7 +1,7 @@
-# DevPilot Auto Deployment Platform :
+# ProdPilot Auto Deployment Platform
 
 <p align="center">
-  DevPilot is an open-source, self-hosted PaaS (Platform as a Service) that gives developers a Vercel-like deployment experience on their own infrastructure. Connect your GitHub, select a repository, and let devPilot handle the heavy lifting—from cloning and building to SSL termination and DNS records.
+  ProdPilot is an open-source, self-hosted PaaS (Platform as a Service) that gives developers a Vercel-like deployment experience on their own infrastructure. Connect your GitHub, select a repository, and let ProdPilot handle the heavy lifting—from cloning and building to SSL termination and DNS records.
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
   <img src="https://github.com/user-attachments/assets/8c9ec0ce-e561-42b5-8c55-d6346a2c905f" width="100%" />
 </p>
 
-## 🚀 Why devPilot?
+## 🚀 Why ProdPilot?
 
 - **🎯 One-Click Deploy**: Authenticate with GitHub, select a repo, and deploy. No manual SSH or configuration required.
 - **🧠 Intelligent Detection**: Automatic detection for **Next.js, React, Express, and NestJS** projects.
@@ -74,6 +74,19 @@ AWS_SECRET_KEY=your_aws_secret
 
 ```
 
+#### Admin account
+
+Set `SEED_ADMIN_USERNAME` and `SEED_ADMIN_PASSWORD` in `server/.env`, then run:
+
+```bash
+cd server
+npm run seed
+```
+
+This creates a local admin in the database configured by `DATABASE_URL`. Re-running
+the command updates the password for the same active seeded admin if it changed.
+Sign in at `/login` to open the admin dashboard.
+
 ## 📋 Key Features
 
 ### Automated Workflow
@@ -90,7 +103,7 @@ AWS_SECRET_KEY=your_aws_secret
 
 ### Deployment Control
 
-- **Environment Isolation**: Securely manage `.env` variables via the devPilot dashboard.
+- **Environment Isolation**: Securely manage `.env` variables via the ProdPilot dashboard.
 - **Directory Mapping**: Support for monorepos or nested folder structures (e.g., deploying from `./apps/web`).
 
 ## 🚀 Usage Guide
@@ -105,11 +118,17 @@ AWS_SECRET_KEY=your_aws_secret
 - Set **Root Directory** (e.g., `./`).
 - Input your **Domain Name**.
 
-4. **Deploy**: Click "Deploy" and watch the real-time logs as devPilot builds your production environment.
+4. **Deploy**: Click "Deploy" and watch the real-time logs as ProdPilot builds your production environment.
+
+Express, Nest, and Next.js deployments get an available port on their target
+machine, starting at 5000. ProdPilot passes it to the start command as `PORT`
+and uses the same port for the Nginx upstream. Express and Nest entry points
+should listen on `Number(process.env.PORT)`. Custom start commands can use
+`$PORT` when passing a port flag.
 
 ## 🤝 Contributing
 
-We welcome contributions! devPilot is built for developers, by developers.
+We welcome contributions! ProdPilot is built for developers, by developers.
 
 - Report bugs by opening an [Issue](https://www.google.com/search?q=https://github.com/ahmedg3far/devpilot/issues).
 - Submit feature requests.

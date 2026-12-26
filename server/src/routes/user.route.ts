@@ -1,15 +1,16 @@
 import {Response, Router} from "express";
 import {getUserRepos} from "../controllers/user.controller";
 import {authMiddleware} from "../middlewares/auth";
+import {memberMiddleware} from "../middlewares/member";
 import {AuthRequest} from "../types";
 import {getCommitsList, getLastCommit} from "../utils/getUser";
 
 
 const router = Router();
 
-router.get("/user/repos", authMiddleware, getUserRepos);
+router.get("/user/repos", authMiddleware, memberMiddleware, getUserRepos);
 
-router.get("/commits/:repo_name", authMiddleware, async (req : AuthRequest, res : Response) => {
+router.get("/commits/:repo_name", authMiddleware, memberMiddleware, async (req : AuthRequest, res : Response) => {
     try {
         const user = req.user;
         const token = req.cookies.access_token;
@@ -28,7 +29,7 @@ router.get("/commits/:repo_name", authMiddleware, async (req : AuthRequest, res 
     }
 });
 
-router.get("/last-commit/:repo_name", authMiddleware, async (req : AuthRequest, res : Response) => {
+router.get("/last-commit/:repo_name", authMiddleware, memberMiddleware, async (req : AuthRequest, res : Response) => {
     try {
         const user = req.user;
         const token = req.cookies.access_token;

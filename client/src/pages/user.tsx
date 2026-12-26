@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { useAuth } from "@/context/auth/AuthContext";
 import { RepoCard } from "../components/RepoCard";
-import Spinner from "@/components/ui/spinner";
+import { RepositoriesSkeleton } from "@/components/PageSkeletons";
 import ErrorMessage from "@/components/ui/error";
 import { cn } from "@/lib/utils";
 import Seo from "@/components/Seo";
@@ -128,7 +128,7 @@ const UserPage = () => {
   const hasActiveFilters = searchQuery || languageFilter !== "all" ||
     visibilityFilter !== "all" || forkFilter !== "all" || sortBy !== "updated";
 
-  if (loading) return <Spinner size={"xl"} />;
+  if (loading) return <RepositoriesSkeleton />;
 
   if (error)
     return (

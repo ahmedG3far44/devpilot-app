@@ -2,6 +2,8 @@
 
 set -Eeuo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/server-runtime.sh"
+
 export GIT_TERMINAL_PROMPT=0
 
 SUDO_PASS=""
@@ -58,6 +60,7 @@ write_nginx_site() {
 # --- Parse arguments ---
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --start_only)      START_ONLY=true;       shift 1 ;;
         --project)         PROJECT_NAME="$2";    shift 2 ;;
         --type)            APP_TYPE="$2";        shift 2 ;;
         --branch)          BRANCH="$2";          shift 2 ;;
@@ -127,6 +130,14 @@ WEB_ROOT="$BASE_DIR"
 
 echo "🚀 Redeploying '$PROJECT_NAME_LOWER' → https://$FULL_DOMAIN (pm2: ${PM2_NAME:-none}, port: ${PORT:-n/a})"
 
+if [[ "${START_ONLY:-false}" == true ]]; then
+    [[ "$IS_SERVER" == true ]] || exit 1
+    cd "$APP_DIR"
+    start_server_runtime "${PORT:-}" "$RUN_SCRIPT"
+    printf 'DEPLOY_PORT:%s\n' "$PORT"
+    exit 0
+fi
+
 # ---------------------------------------------------------------------
 # STEP 2: Check directory & pull latest changes
 # ---------------------------------------------------------------------
@@ -164,11 +175,8 @@ if [ -n "$ENV_B64" ]; then
 fi
 
 if [ "$IS_SERVER" = true ]; then
-    echo "📝 Updating .env with PORT=${PORT:-3000}..."
-    printf 'PORT=%s\n' "${PORT:-3000}" > .env
-    if [ -n "$ENV_CONTENT" ]; then
-        printf '%s\n' "$ENV_CONTENT" >> .env
-    fi
+    echo "📝 Updating .env..."
+    printf '%s\n' "$ENV_CONTENT" > .env
 else
     if [ -n "$ENV_CONTENT" ]; then
         echo "📝 Updating .env..."
@@ -291,60 +299,13 @@ EOF
 fi
 
 # ---------------------------------------------------------------------
-# STEP 7: express/nest/next — ensure Nginx reverse proxy (don't clobber SSL)
+# STEP 7: Start server apps and point Nginx at the assigned port
 # ---------------------------------------------------------------------
 if [ "$IS_SERVER" = true ]; then
-    if [ -z "${PORT:-}" ]; then
-        echo "❌ --port is required for server apps."
-        exit 1
-    fi
-
-    if ! nginx_site_exists "$FULL_DOMAIN"; then
-        echo "⚙️ Creating Nginx proxy to port $PORT..."
-        TMP_NGINX_CONF="/tmp/devpilot-nginx-${FULL_DOMAIN}.conf"
-        cat <<EOF > "$TMP_NGINX_CONF"
-server {
-    listen 80;
-    server_name $FULL_DOMAIN;
-    access_log /var/log/nginx/$FULL_DOMAIN.access.log;
-    error_log /var/log/nginx/$FULL_DOMAIN.error.log;
-    location / {
-        proxy_pass http://localhost:$PORT;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host \$host;
-        proxy_cache_bypass \$http_upgrade;
-        proxy_buffering off;
-        proxy_read_timeout 600;
-        proxy_send_timeout 600;
-        gzip off;
-    }
-}
-EOF
-        write_nginx_site "$FULL_DOMAIN" "$TMP_NGINX_CONF"
-        run_sudo nginx -t && run_sudo systemctl reload nginx
-    else
-        echo "⏩ Nginx config already exists for $FULL_DOMAIN (preserving SSL configuration)."
-    fi
-fi
-
-# ---------------------------------------------------------------------
-# STEP 8: Restart PM2 service
-# ---------------------------------------------------------------------
-if [ "$IS_SERVER" = true ]; then
-    echo "♻️ Restarting PM2 process '$PM2_NAME'..."
-    if pm2 show "$PM2_NAME" > /dev/null 2>&1; then
-        PORT="$PORT" pm2 restart "$PM2_NAME" --update-env
-    else
-        if [ "$APP_TYPE_NORMALIZED" == "next" ]; then
-            START_CMD="${RUN_SCRIPT} -- -p $PORT"
-        else
-            START_CMD="$RUN_SCRIPT"
-        fi
-        PORT="$PORT" pm2 start "$START_CMD" --name "$PM2_NAME"
-    fi
-    pm2 save > /dev/null 2>&1 || true
+    start_server_runtime "${PORT:-}" "$RUN_SCRIPT"
 fi
 
 echo "✅ Redeploy successful on https://$FULL_DOMAIN (Port: ${PORT:-static})"
+if [ "$IS_SERVER" = true ]; then
+    printf 'DEPLOY_PORT:%s\n' "$PORT"
+fi

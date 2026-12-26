@@ -9,8 +9,6 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
-  TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import {
@@ -38,10 +36,11 @@ import {
   AlertCircle,
 } from "lucide-react";
 
-import Spinner from "@/components/ui/spinner";
+import { ProjectsSkeleton, ProjectsTableHeader } from "@/components/PageSkeletons";
 import ErrorMessage from "@/components/ui/error";
 import type { ProjectFormData } from "@/types";
 import { ThemeImage } from "@/components/DeploymentProjectForm";
+import { formatProjectPort } from "@/lib/format";
 
 
 
@@ -56,7 +55,7 @@ interface ProjectsPageProps {
 const ProjectsPage: React.FC<ProjectsPageProps> = ({ onActionClick }) => {
   const navigate = useNavigate();
   const [projects, setProjects] = useState<ProjectFormData[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState(true);
   const [error, setErrors] = useState<string | null>(null);
   const { stopServer } = useProject();
 
@@ -113,7 +112,7 @@ const ProjectsPage: React.FC<ProjectsPageProps> = ({ onActionClick }) => {
     );
   };
 
-  if (loading) return <Spinner size="2xl" />;
+  if (loading) return <ProjectsSkeleton />;
 
   if (error) return <ErrorMessage message={error} />;
 
@@ -268,16 +267,7 @@ const ProjectsPage: React.FC<ProjectsPageProps> = ({ onActionClick }) => {
         <CardContent className="mx-0 px-0  ">
           <div className="rounded-md border overflow-hidden">
             <Table>
-              <TableHeader className=" rounded-md text-foreground overflow-hidden bg-accent">
-                <TableRow>
-                  <TableHead className="w-[250px]">Project Name</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Tech</TableHead>
-                  <TableHead>URL</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
+              <ProjectsTableHeader />
 
               <TableBody>
                 {projects.length === 0 ? (
@@ -317,15 +307,8 @@ const ProjectsPage: React.FC<ProjectsPageProps> = ({ onActionClick }) => {
                       {/* Status Badge */}
                       <TableCell>{getStatusBadge(project.status)}</TableCell>
 
-                      {/* Technology Indicators */}
-                      <TableCell>
-                        <div className="flex gap-2">
-                          {project.typescript && (
-
-                            <img width={15} height={15} src="/images/typescript.png" alt="typescript logo defines if the project using typescript or not" />
-
-                          )}
-                        </div>
+                      <TableCell className="font-mono text-sm">
+                        {formatProjectPort(project.type, project.port)}
                       </TableCell>
 
                       <TableCell>

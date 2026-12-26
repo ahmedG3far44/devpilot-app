@@ -1,5 +1,6 @@
 import {Router} from 'express';
 import {authMiddleware} from '../middlewares/auth';
+import {memberMiddleware} from '../middlewares/member';
 
 import {
     deleteProject,
@@ -17,44 +18,45 @@ import {
 import {getProjectsList} from '../controllers/project.controller';
 
 const router = Router();
+router.use(authMiddleware, memberMiddleware);
 
 
 // get all projects
-router.get('/', authMiddleware, getProjectsList);
+router.get('/', getProjectsList);
 
 // deploy project
-router.post('/deploy', authMiddleware, deployProject);
+router.post('/deploy', deployProject);
 
 // redeploy project
-router.post('/:project_id/redeploy', authMiddleware, reDeployProject);
+router.post('/:project_id/redeploy', reDeployProject);
 
 // get project details
-router.get('/:project_id', authMiddleware, getProjectDetails);
+router.get('/:project_id', getProjectDetails);
 
 // delete project
-router.delete('/:project_id', authMiddleware, deleteProject);
+router.delete('/:project_id', deleteProject);
 
 
 // stop project
-router.post('/:project_id/stop', authMiddleware, stopProject);
+router.post('/:project_id/stop', stopProject);
 
 // start project
-router.post('/:project_id/start', authMiddleware, startProject);
+router.post('/:project_id/start', startProject);
 
 
 // sync environment variables
-router.post('/:project_id/sync', authMiddleware, syncProjectEnv);
+router.post('/:project_id/sync', syncProjectEnv);
 
 // enable/disable auto deploy from the project branch
-router.patch('/:project_id/auto-deploy', authMiddleware, toggleAutoDeploy);
+router.patch('/:project_id/auto-deploy', toggleAutoDeploy);
 
 // get project metrics (CPU, memory, uptime)
-router.get('/:project_id/metrics', authMiddleware, getProjectMetrics);
+router.get('/:project_id/metrics', getProjectMetrics);
 
 // stream deployment logs (SSE)
-router.get('/:project_id/logs/stream', authMiddleware, streamDeploymentLogs);
+router.get('/:project_id/logs/stream', streamDeploymentLogs);
 
 // stream real-time webhook & redeploy events (SSE)
-router.get('/:project_id/events', authMiddleware, streamProjectEvents);
+router.get('/:project_id/events', streamProjectEvents);
 
 export default router;

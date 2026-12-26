@@ -1,7 +1,6 @@
-import env from "../config/env";
 import Plan from "../models/Plan";
 import User from "../models/User";
-import { hashPassword } from "./password";
+import { hashPassword, verifyPassword } from "./password";
 
 const DEFAULT_PLANS = [
   {
@@ -88,76 +87,66 @@ const DEFAULT_PLANS = [
   },
 ];
 
-export async function seedDatabase(): Promise<void> {
-  try {
-    for (const plan of DEFAULT_PLANS) {
-      await Plan.updateOne(
-        { slug: plan.slug },
-        { $setOnInsert: plan },
-        { upsert: true, setDefaultsOnInsert: true },
-      );
-    }
-
-    const defaultPlan = await Plan.findOne({ isDefault: true }).sort({
-      price: 1,
-    });
-    if (defaultPlan) {
-      await User.updateMany(
-        { $or: [{ plan: { $exists: false } }, { plan: null }] },
-        { $set: { plan: defaultPlan._id } },
-      );
-    }
-
-    const seedUsername = env.SEED_ADMIN_USERNAME.trim();
-    const seedPassword = env.SEED_ADMIN_PASSWORD;
-    if (seedUsername && seedPassword) {
-      const existingSeed = await User.findOne({ username: seedUsername });
-      if (!existingSeed) {
-        await User.create({
-          githubId: `local:${seedUsername}`,
-          name: "ProdPilot Admin",
-          username: seedUsername,
-          email: `${seedUsername}@prodpilot.local`,
-          avatar_url: "https://github.com/ghost.png",
-          repos_url: "https://api.github.com/user/repos",
-          location: "",
-          bio: "Platform administrator",
-          isAdmin: true,
-          authProvider: "local",
-          passwordHash: hashPassword(seedPassword),
-          plan: defaultPlan?._id,
-        });
-        console.log(
-          `✅ Seeded local admin account "${seedUsername}" (sign in from /login)`,
-        );
-      } else if (existingSeed.authProvider !== "local") {
-        console.warn(
-          `⚠️  Seed admin username "${seedUsername}" is already used by a GitHub account; skipping local admin seed.`,
-        );
-      } else {
-        const brandUpdates: Record<string, string> = {};
-        if (existingSeed.name === "DevPilot Admin") {
-          brandUpdates.name = "ProdPilot Admin";
-        }
-        if (existingSeed.email === `${seedUsername}@devpilot.local`) {
-          brandUpdates.email = `${seedUsername}@prodpilot.local`;
-        }
-        if (Object.keys(brandUpdates).length > 0) {
-          await User.updateOne(
-            { _id: existingSeed._id },
-            { $set: brandUpdates },
-          );
-        }
-      }
-    }
-
-    const adminCount = await User.countDocuments({ isAdmin: true });
-    if (adminCount === 0) {
-      console.warn(
-        "⚠️  No admin account found. Set SEED_ADMIN_USERNAME and SEED_ADMIN_PASSWORD in server/.env to create one.",
-      );
-    }
-  } catch (error) {
-    console.error("❌ Failed to seed database:", error);
+export async function seedPlans() {
+  for (const plan of DEFAULT_PLANS) {
+    await Plan.updateOne(
+      { slug: plan.slug },
+      { $setOnInsert: plan },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
   }
+
+  const defaultPlan = await Plan.findOne({ isDefault: true });
+  if (defaultPlan) {
+    await User.updateMany(
+      { $or: [{ plan: { $exists: false } }, { plan: null }] },
+      { $set: { plan: defaultPlan._id } },
+    );
+  }
+  return defaultPlan;
+}
+
+export class SeedAdminError extends Error {}
+
+export async function seedAdmin(username: string, password: string) {
+  const githubId = `local:${username}`;
+  const existing = await User.findOne({ username }).select("+passwordHash");
+  const passwordMatches = Boolean(existing?.passwordHash && verifyPassword(password, existing.passwordHash));
+
+  if (existing && (
+    existing.githubId !== githubId || existing.authProvider !== "local" ||
+    existing.blocked || (!existing.isAdmin && !passwordMatches)
+  )) {
+    throw new SeedAdminError("The seed username is already assigned to another or suspended account.");
+  }
+
+  const defaultPlan = await seedPlans();
+  if (!existing) {
+    await User.create({
+      githubId,
+      name: "ProdPilot Admin",
+      username,
+      email: `${username}@prodpilot.local`,
+      avatar_url: "https://github.com/ghost.png",
+      repos_url: "https://api.github.com/user/repos",
+      location: "",
+      bio: "Platform administrator",
+      isAdmin: true,
+      authProvider: "local",
+      passwordHash: hashPassword(password),
+      plan: defaultPlan?._id,
+    });
+    return "Seeded admin account.";
+  }
+
+  if (existing.isAdmin && passwordMatches) {
+    return "Admin account already matches the seed configuration.";
+  }
+
+  const restoringAdmin = !existing.isAdmin;
+  existing.isAdmin = true;
+  if (!passwordMatches) existing.passwordHash = hashPassword(password);
+  existing.updatedAt = new Date();
+  await existing.save();
+  return restoringAdmin ? "Restored the seeded admin role." : "Updated the seeded admin password.";
 }

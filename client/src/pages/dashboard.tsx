@@ -1,9 +1,10 @@
-import { useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   BarChart3,
   FolderGit2,
+  Globe2,
   Layers,
   Loader2,
   LogOut,
@@ -14,13 +15,15 @@ import {
 } from "lucide-react";
 
 import Seo from "@/components/Seo";
+import { AdminPageSkeleton } from "@/components/admin/loading";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/auth/AuthContext";
 
 const links = [
   { to: "/dashboard/insights", label: "Insights", icon: BarChart3 },
-  { to: "/dashboard/users", label: "Users", icon: Users },
+  { to: "/dashboard/manageusers", label: "Manage users", icon: Users },
   { to: "/dashboard/projects", label: "Projects", icon: FolderGit2 },
+  { to: "/dashboard/domains", label: "Domains", icon: Globe2 },
   { to: "/dashboard/machines", label: "Machines", icon: Server },
   { to: "/dashboard/plans", label: "Plans", icon: Layers },
   { to: "/dashboard/settings", label: "Settings", icon: Settings },
@@ -38,7 +41,17 @@ const sideLinkClass = (active: boolean) =>
 const Dashboard = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const scrollPanel = useRef<HTMLDivElement>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const section = pathname.split("/")[2];
+  const skeleton = section === "insights" ? "insights"
+    : section === "machines" || section === "settings" ? "form"
+    : pathname.split("/")[3] ? "detail" : "table";
+
+  useEffect(() => {
+    scrollPanel.current?.scrollTo(0, 0);
+  }, [pathname]);
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -87,6 +100,7 @@ const Dashboard = () => {
                 key={link.to}
                 to={link.to}
                 title={link.label}
+                aria-label={link.label}
                 className={({ isActive }) => sideLinkClass(isActive)}
               >
                 <Icon className="h-4 w-4 shrink-0" />
@@ -140,9 +154,11 @@ const Dashboard = () => {
         </div>
       </aside>
 
-      <div className="ml-16 h-screen overflow-y-auto lg:ml-64">
+      <div ref={scrollPanel} className="ml-16 h-dvh overflow-y-auto lg:ml-64">
         <main className="mx-auto w-full max-w-[1600px] p-4 sm:p-6 lg:p-8">
-          <Outlet />
+          <Suspense fallback={<AdminPageSkeleton variant={skeleton} />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

@@ -17,6 +17,8 @@ const sessionCookieOptions: CookieOptions = {
   sameSite: "none",
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
+const { httpOnly, secure, sameSite } = sessionCookieOptions;
+const clearSessionCookieOptions = { httpOnly, secure, sameSite };
 
 function publicUser(user: IUser) {
   const object = user.toObject() as Record<string, unknown>;
@@ -70,14 +72,16 @@ export const githubCallback = async (req: Request, res: Response) => {
     const { id, name, login, avatar_url, repos_url, location, bio, email } =
       githubUser;
 
+    if (!id || typeof login !== "string" || !login) {
+      return res.status(502).json({ error: "GitHub user identity unavailable" });
+    }
+
     // GitHub omits the email when the user keeps it private. Never store an
     // empty string: the unique+sparse index still indexes "", so the second
     // such account would fail with E11000 duplicate key.
     const normalizedEmail = typeof email === "string" ? email.trim() : "";
 
-    const existingUser = await User.findOne({
-      $or: [{ githubId: id }, { username: login }],
-    });
+    const existingUser = await User.findOne({ githubId: id, authProvider: { $ne: "local" } });
 
     if (existingUser?.blocked) {
       return res.redirect(`${env.CLIENT_URL}/login?auth=blocked`);
@@ -150,6 +154,7 @@ const passwordLoginSchema = z.object({
 });
 
 export const passwordLogin = async (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
   const parsed = passwordLoginSchema.safeParse(req.body);
   if (!parsed.success) {
     return res
@@ -196,6 +201,7 @@ export const passwordLogin = async (req: Request, res: Response) => {
 
     res.cookie("session", jwtToken, sessionCookieOptions);
 
+    res.clearCookie("access_token", clearSessionCookieOptions);
     return res.json({ success: true, user: publicUser(user) });
   } catch (error) {
     console.error("Password login error:", (error as Error).message);
@@ -227,8 +233,8 @@ export const getUserSessionData = async (req: AuthRequest, res: Response) => {
 
 export const logout = async (req: Request, res: Response) => {
   try {
-    res.clearCookie("access_token", { path: "/" });
-    res.clearCookie("session", { path: "/" });
+    res.clearCookie("access_token", clearSessionCookieOptions);
+    res.clearCookie("session", clearSessionCookieOptions);
     res.json({ success: true });
   } catch (error) {
     console.error("GitHub auth error:", error);

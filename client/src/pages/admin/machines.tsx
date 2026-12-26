@@ -3,50 +3,45 @@ import { Link } from "react-router-dom";
 import {
   Check,
   Cpu,
-  Eye,
-  EyeOff,
   HardDrive,
-  KeyRound,
   Loader2,
   MemoryStick,
   PlugZap,
   RefreshCw,
-  Save,
   Server,
   Star,
   Terminal,
+  ShieldCheck,
+  Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { LoadingStatus, Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { api, streamText } from "@/lib/api";
 import type {
   AdminDefaultMachine,
   Machine,
-  MachineAuthType,
   ProjectStatus,
   ProjectType,
 } from "@/types";
 import {
+  AdminPagination,
   PageHeader,
   StatCard,
   StatusBadge,
 } from "@/components/admin/widgets";
+import { AdminMachineCardsSkeleton } from "@/components/admin/loading";
+import { MachineFormDialog } from "@/components/admin/MachineFormDialog";
+import { useAdminList } from "@/hooks/useAdminList";
 import { formatDate, formatNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 interface AdminMachine extends Machine {
   owner?: {
@@ -55,7 +50,7 @@ interface AdminMachine extends Machine {
     name?: string;
     email?: string;
     avatar_url?: string;
-    blocked?: boolean;
+    isAdmin?: boolean;
   } | null;
   projectCount?: number;
   projects?: Array<{
@@ -69,26 +64,31 @@ interface AdminMachine extends Machine {
   }>;
 }
 
-const EMPTY_DEFAULT_FORM = {
-  name: "Default deployment server",
-  host: "",
-  port: "22",
-  username: "",
-  authType: "privateKey" as MachineAuthType,
-  secret: "",
-  scriptsPath: "/opt/devpilot/scripts",
-};
+const machineGroups = [
+  { value: "admin", label: "Admin machines", icon: ShieldCheck },
+  { value: "user", label: "User machines", icon: Users },
+] as const;
+type MachineOwnerGroup = typeof machineGroups[number]["value"];
 
 export default function AdminMachines() {
-  const [machines, setMachines] = useState<AdminMachine[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [ownerGroup, setOwnerGroup] = useState<MachineOwnerGroup>("admin");
+  const { result, setPage, loading, error: listError, reload } = useAdminList<
+    AdminMachine,
+    {
+      ownerGroup: MachineOwnerGroup;
+      totals: { adminMachines: number; userMachines: number; ready: number; assignedProjects: number; defaultProjects: number };
+    }
+  >("/admin/machines", `owner=${ownerGroup}`);
+  const inventory = result?.ownerGroup === ownerGroup ? result : null;
+  const inventoryLoading = loading || (!inventory && !listError);
+  const machines = inventory?.data ?? [];
+  const [loadingDefault, setLoadingDefault] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [tests, setTests] = useState<Record<string, { pending: boolean; message?: string }>>({});
 
   const [defaultMachine, setDefaultMachine] =
     useState<AdminDefaultMachine | null>(null);
-  const [defaultForm, setDefaultForm] = useState(EMPTY_DEFAULT_FORM);
-  const [savingDefault, setSavingDefault] = useState(false);
+  const [inventoryNotice, setInventoryNotice] = useState<string | null>(null);
   const [testingDefault, setTestingDefault] = useState(false);
   const [preparingDefault, setPreparingDefault] = useState(false);
   const [prepareLogs, setPrepareLogs] = useState<string[]>([]);
@@ -102,80 +102,21 @@ export default function AdminMachines() {
   }, [prepareLogs, preparingDefault]);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    setLoadingDefault(true);
     try {
-      const [machinesResult, defaultResult] = await Promise.all([
-        api<{ data: AdminMachine[] }>("/admin/machines"),
-        api<{ data: AdminDefaultMachine }>("/admin/default-machine"),
-      ]);
-      setMachines(machinesResult.data);
-
-      const info = defaultResult.data;
+      const { data: info } = await api<{ data: AdminDefaultMachine }>("/admin/default-machine");
       setDefaultMachine(info);
-      if (info.configured) {
-        setDefaultForm({
-          name: info.name ?? "Default deployment server",
-          host: info.host ?? "",
-          port: String(info.port ?? 22),
-          username: info.username ?? "",
-          authType: info.authType ?? "privateKey",
-          secret: "",
-          scriptsPath: info.scripts_path ?? "/opt/devpilot/scripts",
-        });
-      }
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load machines");
+      setError(err instanceof Error ? err.message : "Failed to load the default machine");
     } finally {
-      setLoading(false);
+      setLoadingDefault(false);
     }
   }, []);
 
   useEffect(() => {
     load();
   }, [load]);
-
-  const updateDefaultField = (
-    field: keyof typeof EMPTY_DEFAULT_FORM,
-    value: string,
-  ) => {
-    setDefaultForm((prev) => ({ ...prev, [field]: value }));
-  };
-
-  const saveDefault = async () => {
-    setSavingDefault(true);
-    setError(null);
-    setDefaultNotice(null);
-    try {
-      await api("/admin/default-machine", {
-        method: "PUT",
-        body: JSON.stringify({
-          name: defaultForm.name.trim() || undefined,
-          host: defaultForm.host.trim(),
-          port: Number(defaultForm.port) || 22,
-          username: defaultForm.username.trim(),
-          authType: defaultForm.authType,
-          password:
-            defaultForm.authType === "password"
-              ? defaultForm.secret || undefined
-              : undefined,
-          privateKey:
-            defaultForm.authType === "privateKey"
-              ? defaultForm.secret || undefined
-              : undefined,
-          scriptsPath: defaultForm.scriptsPath.trim() || undefined,
-        }),
-      });
-      setDefaultNotice("Default deployment machine saved");
-      await load();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to save default machine",
-      );
-    } finally {
-      setSavingDefault(false);
-    }
-  };
 
   const testDefault = async () => {
     setTestingDefault(true);
@@ -186,8 +127,9 @@ export default function AdminMachines() {
         { method: "POST" },
       );
       setDefaultNotice(
-        `Connected to the default machine in ${result.latency_ms}ms — ${result.output}`,
+        `Connected to the default machine in ${result.latency_ms} ms. ${result.output}`,
       );
+      await load();
     } catch (err) {
       setDefaultNotice(
         err instanceof Error ? err.message : "Default machine connection failed",
@@ -198,10 +140,11 @@ export default function AdminMachines() {
   };
 
   const prepareDefault = async () => {
+    if (!defaultMachine?.configured) return;
     setPreparingDefault(true);
     setDefaultNotice(null);
     setPrepareLogs([
-      `> Preparing default server ${defaultForm.name} (${defaultForm.host})...`,
+      `> Preparing default server ${defaultMachine.name} (${defaultMachine.host})...`,
     ]);
     let buffer = "";
     try {
@@ -254,270 +197,93 @@ export default function AdminMachines() {
     }
   };
 
-  const ready = machines.filter((machine) => machine.status === "ready").length;
-  const totalProjects = machines.reduce(
-    (sum, machine) => sum + (machine.projectCount ?? 0),
-    0,
-  );
+  const testMachine = async (machine: AdminMachine) => {
+    const id = machine._id;
+    setTests((previous) => ({ ...previous, [id]: { pending: true } }));
+    let message: string;
+    try {
+      const test = await api<{ latency_ms: number }>(`/admin/machines/${id}/test`, { method: "POST" });
+      message = `SSH connected in ${test.latency_ms} ms`;
+    } catch (err) {
+      message = err instanceof Error ? err.message : "SSH connection failed";
+    }
+    setTests((previous) => ({ ...previous, [id]: { pending: false, message } }));
+  };
 
   return (
     <div>
       <PageHeader
         title="Machines"
-        description="Every server connected by users, with credentials and prepared specs."
+        description="SSH configuration, preparation status, and deployed apps for connected servers."
         actions={
-          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-            <RefreshCw
-              className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`}
-            />
-            Refresh
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={() => { void load(); reload(); }} disabled={loading || loadingDefault || testingDefault || preparingDefault}>
+              <RefreshCw className={loading || loadingDefault ? "motion-safe:animate-spin" : undefined} />
+              Refresh
+            </Button>
+            <MachineFormDialog onSaved={() => {
+              setInventoryNotice("Machine added to the inventory.");
+              setOwnerGroup("admin");
+              setPage(1);
+              reload();
+            }} />
+          </>
         }
       />
 
-      {error && (
+      {(error || listError) && (
         <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-          {error}
+          {error || listError}
         </div>
       )}
 
-      <section className="mb-6 rounded-xl border border-border bg-card p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 font-medium">
-              <KeyRound className="h-4 w-4" />
-              Default deployment machine
-            </h2>
-            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              Used whenever a user deploys without selecting their own machine.
-              Only admins can add or change these SSH details. Choose password
-              or private-key authentication — the stored credential for that
-              method is the only one used to connect.
-            </p>
-          </div>
-          <span
-            className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
-              defaultMachine?.configured
-                ? "border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400"
-                : "border-border bg-muted text-muted-foreground"
-            }`}
+      {inventoryNotice && <p role="status" className="mb-4 text-sm text-muted-foreground">{inventoryNotice}</p>}
+
+      {result && <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <StatCard label="Total machines" value={formatNumber(result.totals.adminMachines + result.totals.userMachines)} />
+        <StatCard label="Ready" value={formatNumber(result.totals.ready)} />
+        <StatCard label="Deployed projects" value={formatNumber(result.totals.assignedProjects)} />
+      </div>}
+
+      <div role="group" aria-label="Machine owner" className="mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-lg border bg-muted/30 p-1">
+        {machineGroups.map(({ value, label, icon: Icon }) => (
+          <Button
+            key={value}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-pressed={ownerGroup === value}
+            className={cn(ownerGroup === value && "bg-background text-foreground shadow-sm")}
+            onClick={() => {
+              if (ownerGroup === value) return;
+              setOwnerGroup(value);
+              setPage(1);
+            }}
           >
-            {defaultMachine?.configured
-              ? `Configured · ${
-                  defaultMachine.authType === "password"
-                    ? "password"
-                    : "private key"
-                }`
-              : "Not configured"}
-          </span>
-        </div>
-
-        {defaultNotice && (
-          <p className="mt-3 rounded-lg border border-border bg-muted/40 p-2 text-sm">
-            {defaultNotice}
-          </p>
-        )}
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1">
-            <Label htmlFor="default-name">Label</Label>
-            <Input
-              id="default-name"
-              value={defaultForm.name}
-              onChange={(event) =>
-                updateDefaultField("name", event.target.value)
-              }
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="default-host">Host / IP</Label>
-            <Input
-              id="default-host"
-              value={defaultForm.host}
-              onChange={(event) =>
-                updateDefaultField("host", event.target.value)
-              }
-              placeholder="203.0.113.10"
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="default-user">SSH user</Label>
-            <Input
-              id="default-user"
-              value={defaultForm.username}
-              onChange={(event) =>
-                updateDefaultField("username", event.target.value)
-              }
-              placeholder="ubuntu"
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="default-port">SSH port</Label>
-            <Input
-              id="default-port"
-              value={defaultForm.port}
-              onChange={(event) =>
-                updateDefaultField("port", event.target.value)
-              }
-            />
-          </div>
-        </div>
-
-        <div className="mt-3 grid gap-3 lg:grid-cols-2">
-          <div className="space-y-1">
-            <Label>Authentication</Label>
-            <Select
-              value={defaultForm.authType}
-              onValueChange={(value) =>
-                updateDefaultField("authType", value as MachineAuthType)
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="privateKey">SSH private key</SelectItem>
-                <SelectItem value="password">Password</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="default-secret">
-              {defaultForm.authType === "password"
-                ? "Password"
-                : "Private key (PEM)"}
-            </Label>
-            {defaultForm.authType === "password" ? (
-              <Input
-                id="default-secret"
-                type="password"
-                autoComplete="new-password"
-                value={defaultForm.secret}
-                onChange={(event) =>
-                  updateDefaultField("secret", event.target.value)
-                }
-                placeholder={
-                  defaultMachine?.configured
-                    ? "Leave blank to keep the stored password"
-                    : "Required"
-                }
-              />
-            ) : (
-              <textarea
-                id="default-secret"
-                value={defaultForm.secret}
-                onChange={(event) =>
-                  updateDefaultField("secret", event.target.value)
-                }
-                className="min-h-[88px] w-full rounded-md border border-input bg-transparent p-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                placeholder={
-                  defaultMachine?.configured
-                    ? "Leave blank to keep the stored private key"
-                    : "-----BEGIN OPENSSH PRIVATE KEY-----"
-                }
-              />
+            <Icon aria-hidden="true" />
+            {label}
+            {result && (
+              <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">
+                {formatNumber(value === "admin" ? result.totals.adminMachines : result.totals.userMachines)}
+              </span>
             )}
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-end gap-3">
-          <div className="min-w-[240px] flex-1 space-y-1">
-            <Label htmlFor="default-scripts">Scripts path</Label>
-            <Input
-              id="default-scripts"
-              value={defaultForm.scriptsPath}
-              onChange={(event) =>
-                updateDefaultField("scriptsPath", event.target.value)
-              }
-            />
-          </div>
-          <div className="flex gap-2">
-            <Button
-              onClick={saveDefault}
-              disabled={
-                savingDefault ||
-                !defaultForm.host.trim() ||
-                !defaultForm.username.trim() ||
-                (!defaultForm.secret && !defaultMachine?.configured)
-              }
-            >
-              {savingDefault ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="mr-2 h-4 w-4" />
-              )}
-              Save default machine
-            </Button>
-            <Button
-              variant="outline"
-              onClick={testDefault}
-              disabled={
-                testingDefault || preparingDefault || !defaultMachine?.configured
-              }
-            >
-              {testingDefault ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <PlugZap className="mr-2 h-4 w-4" />
-              )}
-              Test connection
-            </Button>
-            <Button
-              variant="outline"
-              onClick={prepareDefault}
-              disabled={
-                preparingDefault || testingDefault || !defaultMachine?.configured
-              }
-            >
-              {preparingDefault ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Terminal className="mr-2 h-4 w-4" />
-              )}
-              Prepare
-            </Button>
-          </div>
-        </div>
-
-        {defaultMachine?.configured && (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Current credential:{" "}
-            <span className="font-mono">{defaultMachine.secret_masked}</span>
-            {defaultMachine.tested_at &&
-              ` · tested ${formatDate(defaultMachine.tested_at)}`}
-            {defaultMachine.updated_by_username &&
-              ` · updated by @${defaultMachine.updated_by_username}`}
-          </p>
-        )}
-        {defaultMachine?.last_error && (
-          <p className="mt-2 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
-            {defaultMachine.last_error}
-          </p>
-        )}
-      </section>
-
-      <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <StatCard label="Machines" value={formatNumber(machines.length)} />
-        <StatCard label="Ready" value={formatNumber(ready)} />
-        <StatCard label="Deployed projects" value={formatNumber(totalProjects)} />
+          </Button>
+        ))}
       </div>
 
-      {loading ? (
-        <div className="flex justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </div>
+      {inventoryLoading ? (
+        <AdminMachineCardsSkeleton />
       ) : machines.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-          No machines have been added yet.
-        </p>
+        !listError && (
+          <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+            {ownerGroup === "admin" ? "No admin machines yet." : "No machines added by other users yet."}
+          </p>
+        )
       ) : (
         <div className="grid gap-4 xl:grid-cols-2">
           {machines.map((machine) => {
-            const show = revealed[machine._id];
-            const secret =
-              machine.authType === "password"
-                ? machine.password
-                : machine.privateKey;
+            const test = tests[machine._id];
+            const hasCredential = machine.authType === "password" ? machine.hasPassword : machine.hasPrivateKey;
             const isCurrentDefault =
               Boolean(defaultMachine?.configured) &&
               defaultMachine?.host === machine.host &&
@@ -543,9 +309,9 @@ export default function AdminMachines() {
                     <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
                       {machine.username}@{machine.host}:{machine.port}
                     </p>
-                    {machine.owner && (
+                    {machine.owner ? (
                       <Link
-                        to={`/dashboard/users/${machine.owner._id}`}
+                        to={`/dashboard/manageusers/${machine.owner._id}`}
                         className="mt-1 inline-flex items-center gap-1.5 text-xs text-primary hover:underline"
                       >
                         <img
@@ -553,8 +319,12 @@ export default function AdminMachines() {
                           alt={machine.owner.username}
                           className="h-4 w-4 rounded-full object-cover"
                         />
-                        @{machine.owner.username}
+                        @{machine.owner.username}{machine.owner.isAdmin && " · Admin"}
                       </Link>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        {machine.owner_username ? `@${machine.owner_username}` : "Owner unavailable"}
+                      </p>
                     )}
                   </div>
                   <div className="flex flex-col items-end gap-1 text-right">
@@ -567,7 +337,7 @@ export default function AdminMachines() {
                         variant="outline"
                         size="sm"
                         className="mt-1 h-7 text-xs"
-                        disabled={settingDefaultId === machine._id}
+                        disabled={Boolean(settingDefaultId) || testingDefault || preparingDefault || loadingDefault}
                         onClick={() => promoteToDefault(machine)}
                       >
                         {settingDefaultId === machine._id ? (
@@ -581,39 +351,16 @@ export default function AdminMachines() {
                   </div>
                 </div>
 
-                <div className="mt-3 rounded-lg border border-border/60 bg-muted/30 p-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      {machine.authType === "password"
-                        ? "Password"
-                        : "Private key"}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6"
-                      onClick={() =>
-                        setRevealed((prev) => ({
-                          ...prev,
-                          [machine._id]: !prev[machine._id],
-                        }))
-                      }
-                      title={show ? "Hide credential" : "Reveal credential"}
-                    >
-                      {show ? (
-                        <EyeOff className="h-3.5 w-3.5" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5" />
-                      )}
-                    </Button>
-                  </div>
-                  <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px]">
-                    {show
-                      ? secret || "(not stored)"
-                      : machine.authType === "password"
-                        ? machine.password_masked
-                        : machine.privateKey_masked}
-                  </pre>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 p-2">
+                  <span className="text-xs text-muted-foreground">
+                    {machine.authType === "password" ? "Password" : "Private key"} {hasCredential ? "configured" : "missing"}
+                  </span>
+                  <Button variant="outline" size="sm" disabled={test?.pending || !hasCredential}
+                    onClick={() => testMachine(machine)}>
+                    <PlugZap className="h-4 w-4" />
+                    {test?.pending ? "Testing SSH…" : "Test SSH"}
+                  </Button>
+                  {test?.message && <p role="status" className="w-full text-xs">{test.message}</p>}
                 </div>
 
                 <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
@@ -678,6 +425,92 @@ export default function AdminMachines() {
         </div>
       )}
 
+      {inventory && <AdminPagination pagination={inventory.pagination} loading={inventoryLoading} onPageChange={setPage} />}
+
+      <section aria-labelledby="default-machine-title" className="mt-6 rounded-xl border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="default-machine-title" className="flex items-center gap-2 font-semibold">
+              <Server className="size-4" aria-hidden="true" />
+              Default deployment machine
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Used for projects with no machine assigned.
+            </p>
+          </div>
+          {defaultMachine && (
+            <MachineFormDialog defaultMachine={defaultMachine} onSaved={() => {
+              setDefaultNotice("Default deployment machine saved.");
+              void load();
+            }} disabled={testingDefault || preparingDefault || loadingDefault || Boolean(settingDefaultId)} />
+          )}
+        </div>
+
+        {defaultNotice && <p role="status" className="mt-3 rounded-lg border bg-muted/40 p-2 text-sm">{defaultNotice}</p>}
+        {loadingDefault ? (
+          <LoadingStatus label="Loading default machine">
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <Skeleton className="h-12" />
+              <Skeleton className="h-12" />
+              <Skeleton className="h-12" />
+            </div>
+          </LoadingStatus>
+        ) : defaultMachine?.configured ? (
+          <>
+            <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-medium">{defaultMachine.name}</p>
+                <p className="break-all font-mono text-xs text-muted-foreground">
+                  {defaultMachine.username}@{defaultMachine.host}:{defaultMachine.port}
+                </p>
+              </div>
+              <StatusBadge status={defaultMachine.prepared_at ? "ready" : "pending"} />
+            </div>
+            <dl className="mt-3 grid gap-3 rounded-lg border bg-muted/20 p-3 text-xs sm:grid-cols-3">
+              <div>
+                <dt className="text-muted-foreground">SSH credential</dt>
+                <dd className="mt-1 font-medium">
+                  {defaultMachine.authType === "password" ? "Password" : "Private key"}{" "}
+                  {(defaultMachine.authType === "password" ? defaultMachine.hasPassword : defaultMachine.hasPrivateKey) ? "configured" : "missing"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Assigned projects</dt>
+                <dd className="mt-1 font-medium">{result ? formatNumber(result.totals.defaultProjects) : "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Last SSH test</dt>
+                <dd className="mt-1 font-medium">{formatDate(defaultMachine.tested_at)}</dd>
+              </div>
+            </dl>
+            <div className="mt-3 space-y-1 text-xs text-muted-foreground">
+              {defaultMachine.prepared_at && <p>Prepared {formatDate(defaultMachine.prepared_at)}</p>}
+              {defaultMachine.updated_by_username && <p>Updated by @{defaultMachine.updated_by_username}</p>}
+              {defaultMachine.specs && (
+                <p>
+                  {defaultMachine.specs.cpu_cores ?? "—"} cores ·{" "}
+                  {defaultMachine.specs.ram_mb ?? "—"} MB RAM ·{" "}
+                  {defaultMachine.specs.storage_gb ?? "—"} GB storage
+                </p>
+              )}
+              {defaultMachine.last_error && <p className="text-destructive">{defaultMachine.last_error}</p>}
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={testDefault} disabled={testingDefault || preparingDefault || Boolean(settingDefaultId)}>
+                {testingDefault ? <Loader2 className="motion-safe:animate-spin" /> : <PlugZap />}
+                {testingDefault ? "Testing SSH…" : "Test connection"}
+              </Button>
+              <Button variant="outline" size="sm" onClick={prepareDefault} disabled={preparingDefault || testingDefault || Boolean(settingDefaultId)}>
+                <Terminal />
+                Prepare
+              </Button>
+            </div>
+          </>
+        ) : defaultMachine && (
+          <p className="mt-3 text-sm text-muted-foreground">No default machine configured.</p>
+        )}
+      </section>
+
       <Dialog
         open={prepareLogs.length > 0}
         onOpenChange={(open) => {
@@ -693,6 +526,7 @@ export default function AdminMachines() {
                 <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
               )}
             </DialogTitle>
+            <DialogDescription>Setup progress from the default deployment server.</DialogDescription>
           </DialogHeader>
           <div
             ref={prepareLogRef}

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { Github, Loader2, LockKeyhole, UserRound } from "lucide-react";
+import { Eye, EyeOff, Github, Loader2, LockKeyhole, UserRound } from "lucide-react";
 
 import LoginButton from "@/components/LoginButton";
 import Seo from "@/components/Seo";
@@ -15,6 +15,7 @@ const Login = () => {
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -29,6 +30,13 @@ const Login = () => {
   if (isAuthenticated) {
     return <Navigate to={isAdmin ? "/dashboard" : "/user"} replace />;
   }
+
+  const fillTestAdminCredentials = () => {
+    setUsername("admin");
+    setPassword("Admin@12345");
+    setShowPassword(false);
+    setFormError(null);
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -59,11 +67,8 @@ const Login = () => {
       <div className="w-full max-w-md">
         <div className="bg-card border rounded-lg shadow-lg p-8">
           <div className="flex flex-col items-center justify-center gap-1 mb-8">
-            <img src="/icon.svg" width={80} height={80} alt="ProdPilot Logo" />
-            <h1 className="text-2xl font-bold">
-              <span>Dev</span>
-              <span>Pilot</span>
-            </h1>
+            <img src="/icon.svg" width={52} height={52} alt="" />
+            <h1 className="text-2xl font-bold">ProdPilot</h1>
           </div>
 
           <div className="text-center mb-6">
@@ -83,7 +88,7 @@ const Login = () => {
                   autoComplete="username"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
-                  placeholder="admin"
+                  placeholder="Enter username"
                   className="pl-9"
                   disabled={submitting}
                 />
@@ -96,14 +101,27 @@ const Login = () => {
                 <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   id="password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  placeholder="••••••••"
-                  className="pl-9"
+                  placeholder="Enter password"
+                  className="pr-20 pl-9"
                   disabled={submitting}
                 />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="absolute top-1/2 right-1 h-7 -translate-y-1/2 text-xs text-muted-foreground"
+                  aria-controls="password"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  disabled={submitting}
+                >
+                  {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                  {showPassword ? "Hide" : "Show"}
+                </Button>
               </div>
             </div>
 
@@ -121,6 +139,17 @@ const Login = () => {
               {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Sign in
             </Button>
+            {import.meta.env.DEV && (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                onClick={fillTestAdminCredentials}
+                disabled={submitting}
+              >
+                Login as admin
+              </Button>
+            )}
           </form>
 
           <div className="my-6 flex items-center gap-3">
@@ -135,14 +164,6 @@ const Login = () => {
             <Github className="w-5 h-5" />
             <span>Continue with GitHub</span>
           </LoginButton>
-
-          {import.meta.env.DEV && (
-            <p className="mt-6 rounded-md border border-dashed border-border px-3 py-2 text-center text-xs text-muted-foreground">
-              Seeded admin account:{" "}
-              <span className="font-mono text-foreground">admin</span> /{" "}
-              <span className="font-mono text-foreground">Admin@12345</span>
-            </p>
-          )}
         </div>
       </div>
     </div>

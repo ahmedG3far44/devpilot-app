@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Loader2, Search, ShieldCheck, UserX } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -19,64 +19,39 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api, formatBytes } from "@/lib/api";
-import type { AdminUser, Paginated } from "@/types";
+import type { AdminUser } from "@/types";
 import {
+  AdminPagination,
   PageHeader,
   StatusBadge,
 } from "@/components/admin/widgets";
+import { AdminTableSkeleton } from "@/components/admin/loading";
+import { useAdminList } from "@/hooks/useAdminList";
 import { formatDate, formatNumber } from "@/lib/format";
 
 export default function AdminUsers() {
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [pagination, setPagination] = useState<Paginated<AdminUser>["pagination"]>(
-    { total: 0, page: 1, limit: 20, pages: 1 },
-  );
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [role, setRole] = useState("all");
-  const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: String(page),
-        limit: "20",
-        status,
-        role,
-      });
-      if (search.trim()) params.set("search", search.trim());
-      const result = await api<Paginated<AdminUser>>(
-        `/admin/users?${params.toString()}`,
-      );
-      setUsers(result.data);
-      setPagination(result.pagination);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load users");
-    } finally {
-      setLoading(false);
-    }
-  }, [page, search, status, role]);
-
-  useEffect(() => {
-    const timer = setTimeout(load, search ? 300 : 0);
-    return () => clearTimeout(timer);
-  }, [load, search]);
+  const filters = new URLSearchParams({ status, role, search: search.trim() });
+  const { result, setPage, loading, error, reload } = useAdminList<AdminUser>(
+    "/admin/users", filters.toString(), search.trim() ? 300 : 0,
+  );
+  const users = result?.data ?? [];
 
   const toggleBlocked = async (user: AdminUser) => {
     setBusyId(user._id);
+    setActionError(null);
     try {
       await api(`/admin/users/${user._id}`, {
         method: "PATCH",
         body: JSON.stringify({ blocked: !user.blocked }),
       });
-      await load();
+      reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Update failed");
+      setActionError(err instanceof Error ? err.message : "Update failed");
     } finally {
       setBusyId(null);
     }
@@ -85,12 +60,12 @@ export default function AdminUsers() {
   return (
     <div>
       <PageHeader
-        title="Users"
-        description={`${formatNumber(pagination.total)} accounts on the platform.`}
+        title="Manage users"
+        description={`${formatNumber(result?.pagination.total ?? 0)} accounts on the platform.`}
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1">
+        <div className="relative min-w-0 flex-1 basis-52">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
@@ -136,9 +111,9 @@ export default function AdminUsers() {
         </Select>
       </div>
 
-      {error && (
+      {(error || actionError) && (
         <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-          {error}
+          {error || actionError}
         </div>
       )}
 
@@ -149,6 +124,7 @@ export default function AdminUsers() {
               <TableHead>User</TableHead>
               <TableHead>Plan</TableHead>
               <TableHead>Projects</TableHead>
+              <TableHead>Repos</TableHead>
               <TableHead>Traffic</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Joined</TableHead>
@@ -157,15 +133,11 @@ export default function AdminUsers() {
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow>
-                <TableCell colSpan={7} className="py-12 text-center">
-                  <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
-                </TableCell>
-              </TableRow>
+              <AdminTableSkeleton columns={8} label="Loading users" />
             ) : users.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={7}
+                  colSpan={8}
                   className="py-12 text-center text-muted-foreground"
                 >
                   No users match these filters
@@ -176,7 +148,7 @@ export default function AdminUsers() {
                 <TableRow key={user._id}>
                   <TableCell>
                     <Link
-                      to={`/dashboard/users/${user._id}`}
+                      to={`/dashboard/manageusers/${user._id}`}
                       className="flex items-center gap-3 hover:underline"
                     >
                       <img
@@ -210,6 +182,9 @@ export default function AdminUsers() {
                     </span>
                   </TableCell>
                   <TableCell className="text-sm">
+                    {user.authProvider === "local" ? "—" : user.repositoryCount ?? "Not synced"}
+                  </TableCell>
+                  <TableCell className="text-sm">
                     {formatBytes(user.trafficBytes)}
                   </TableCell>
                   <TableCell>
@@ -240,29 +215,7 @@ export default function AdminUsers() {
         </Table>
       </div>
 
-      <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
-        <span>
-          Page {pagination.page} of {Math.max(pagination.pages, 1)}
-        </span>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => setPage((prev) => Math.max(prev - 1, 1))}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= pagination.pages}
-            onClick={() => setPage((prev) => prev + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      </div>
+      {result && <AdminPagination pagination={result.pagination} loading={loading} onPageChange={setPage} />}
     </div>
   );
 }

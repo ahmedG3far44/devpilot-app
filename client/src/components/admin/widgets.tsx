@@ -1,5 +1,33 @@
 import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import type { Paginated } from "@/types";
 import { cn } from "@/lib/utils";
+
+export function AdminPagination({
+  pagination, loading, onPageChange,
+}: {
+  pagination: Paginated<unknown>["pagination"];
+  loading?: boolean;
+  onPageChange: (page: number) => void;
+}) {
+  if (pagination.pages <= 1) return null;
+
+  return (
+    <nav aria-label="Pagination" className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+      <span>Page {pagination.page} of {pagination.pages}</span>
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" disabled={loading || pagination.page <= 1}
+          onClick={() => onPageChange(pagination.page - 1)}>
+          Previous
+        </Button>
+        <Button variant="outline" size="sm" disabled={loading || pagination.page >= pagination.pages}
+          onClick={() => onPageChange(pagination.page + 1)}>
+          Next
+        </Button>
+      </div>
+    </nav>
+  );
+}
 
 const STATUS_STYLES: Record<string, string> = {
   success: "bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/30",

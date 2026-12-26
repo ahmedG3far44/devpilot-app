@@ -3,6 +3,7 @@ import path from "path";
 
 const DEPLOY_SCRIPTS = [
   "server.sh",
+  "server-runtime.sh",
   "client.sh",
   "redeploy.sh",
   "sync_env.sh",
@@ -57,9 +58,11 @@ function buildScriptInstallers(
   return Object.entries(scripts)
     .map(
       ([name, content]) => `
-printf '%s' '${b64(content)}' | base64 -d > "/tmp/devpilot-${name}"
-run_sudo mv "/tmp/devpilot-${name}" "${scriptsPath}/${name}"
-run_sudo chmod +x "${scriptsPath}/${name}"${
+script_tmp=$(mktemp)
+printf '%s' '${b64(content)}' | base64 -d > "$script_tmp"
+chmod 755 "$script_tmp"
+run_sudo mv "$script_tmp" "${scriptsPath}/${name}"
+${
         verbose ? `\nsay "   installed ${name}"` : ""
       }`,
     )
@@ -175,11 +178,11 @@ require_pkg() {
 }
 
 if [ "$PKG_MANAGER" = "apt" ]; then
-  for pkg in git curl jq nginx certbot python3-certbot-nginx dnsutils build-essential ca-certificates; do
+  for pkg in git curl jq nginx certbot python3-certbot-nginx dnsutils build-essential ca-certificates iproute2 util-linux; do
     require_pkg "$pkg"
   done
 else
-  for pkg in git curl jq nginx certbot python3-certbot-nginx bind-utils gcc gcc-c++ make ca-certificates; do
+  for pkg in git curl jq nginx certbot python3-certbot-nginx bind-utils gcc gcc-c++ make ca-certificates iproute util-linux; do
     require_pkg "$pkg"
   done
 fi

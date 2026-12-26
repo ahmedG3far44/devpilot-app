@@ -95,8 +95,7 @@ const ProjectSchema = new Schema<IProject>({
     port: {
         type: Number,
         min: 4000,
-        max: 65535,
-        default: 6000
+        max: 65535
     },
     typescript: {
         type: Boolean,

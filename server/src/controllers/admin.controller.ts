@@ -10,8 +10,8 @@ import Plan from "../models/Plan";
 import Project from "../models/Project";
 import User from "../models/User";
 import { AuthRequest } from "../types";
-import { decryptSecret, encryptSecret, maskSecret } from "../utils/crypto";
-import { buildPrepareScript } from "../utils/prepareScript";
+import { encryptSecret } from "../utils/crypto";
+import { buildPrepareScript, parseSpecsOutput } from "../utils/prepareScript";
 import {
   execRemote,
   openConnection,
@@ -20,9 +20,11 @@ import {
   waitForReady,
   withConnection,
 } from "../utils/ssh";
-import { serializeMachine } from "./machine.controller";
+import { checkMachineConnection, serializeMachine } from "./machine.controller";
 import { deleteProjectCompletely, refreshProjectStats } from "../services/project.service";
 import { streamProjectLogs } from "./deployment.controller";
+import env from "../config/env";
+import { domainInventory, normalizeHostname, readDomainZone } from "../services/domains.service";
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -178,7 +180,7 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
 
   const [users, total] = await Promise.all([
     User.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .select("-__v")
@@ -248,7 +250,7 @@ export const getUserDetail = async (req: AuthRequest, res: Response) => {
 
   const [projects, machines, deploymentCount, trafficAgg, recentDeployments] =
     await Promise.all([
-      Project.find({ username: user.username }).sort({ updatedAt: -1 }).lean(),
+      Project.find({ username: user.username }).sort({ updatedAt: -1 }).select("-environments -command -webhook_secret").lean(),
       Machine.find({ owner: user._id }).lean(),
       Deployment.countDocuments({ username: user.username }),
       Project.aggregate<{ _id: null; requests: number; bytes: number; size: number }>([
@@ -275,7 +277,7 @@ export const getUserDetail = async (req: AuthRequest, res: Response) => {
     data: {
       user,
       projects,
-      machines: machines.map((machine) => serializeMachine(machine as never, true)),
+      machines: machines.map(serializeMachine),
       insights: {
         projects: projects.length,
         liveProjects: projects.filter((project) => project.status === "active")
@@ -364,7 +366,7 @@ export const listProjects = async (req: AuthRequest, res: Response) => {
 
   const [projects, total] = await Promise.all([
     Project.find(filter)
-      .sort({ updatedAt: -1 })
+      .sort({ updatedAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .select("-environments -command -webhook_secret")
@@ -372,20 +374,38 @@ export const listProjects = async (req: AuthRequest, res: Response) => {
     Project.countDocuments(filter),
   ]);
 
-  const names = projects.map((project) => project.name);
-  const deploymentCounts = await Deployment.aggregate([
-    { $match: { project_name: { $in: names } } },
-    { $group: { _id: "$project_name", total: { $sum: 1 } } },
-  ]);
-  const countsByName = new Map(
-    deploymentCounts.map((entry) => [entry._id, entry.total]),
-  );
+  const ids = projects.map((project) => project._id);
+  const legacyProjects = projects.map(({ name, username }) => ({ project_name: name, username }));
+  const deploymentCounts = projects.length ? await Deployment.aggregate<{
+    _id: { project?: mongoose.Types.ObjectId; name: string; username: string };
+    total: number;
+  }>([
+    { $match: { $or: [
+      { project: { $in: ids } },
+      { project: null, $or: legacyProjects },
+    ] } },
+    { $group: {
+      _id: { project: "$project", name: "$project_name", username: "$username" },
+      total: { $sum: 1 },
+    } },
+  ]) : [];
+  const countsByProject = new Map<string, number>();
+  const legacyCounts = new Map<string, number>();
+  for (const { _id, total } of deploymentCounts) {
+    if (_id.project) {
+      const id = String(_id.project);
+      countsByProject.set(id, (countsByProject.get(id) ?? 0) + total);
+    } else {
+      legacyCounts.set(JSON.stringify([_id.username, _id.name]), total);
+    }
+  }
 
   res.json({
     success: true,
     data: projects.map((project) => ({
       ...project,
-      deploymentCount: countsByName.get(project.name) ?? 0,
+      deploymentCount: (countsByProject.get(String(project._id)) ?? 0) +
+        (legacyCounts.get(JSON.stringify([project.username, project.name])) ?? 0),
     })),
     pagination: { total, page, limit, pages: Math.ceil(total / limit) },
   });
@@ -397,16 +417,21 @@ export const getProjectDetail = async (req: AuthRequest, res: Response) => {
     return res.status(400).json({ error: "Invalid project id" });
   }
 
-  const project = await Project.findById(project_id);
+  const project = await Project.findById(project_id).select("-command -webhook_secret");
   if (!project) return res.status(404).json({ error: "Project not found" });
 
-  const [deployments, machine, stats] = await Promise.all([
-    Deployment.find({ project: project._id })
+  const deploymentFilter = { $or: [
+    { project: project._id },
+    { project: null, project_name: project.name, username: project.username },
+  ] };
+  const [deployments, machine, stats, deploymentCount] = await Promise.all([
+    Deployment.find(deploymentFilter)
       .sort({ createdAt: -1 })
       .limit(100)
       .lean(),
     project.machine ? Machine.findById(project.machine) : null,
     refreshProjectStats(project),
+    Deployment.countDocuments(deploymentFilter),
   ]);
 
   const webhookUrl = `${req.protocol}://${req.get("host")}/api/webhooks/github/${project._id}`;
@@ -416,13 +441,15 @@ export const getProjectDetail = async (req: AuthRequest, res: Response) => {
     data: {
       project: project.toObject(),
       deployments,
-      machine: machine ? serializeMachine(machine, true) : null,
+      machine: machine ? serializeMachine(machine) : null,
       stats,
+      deploymentCount,
       webhook: {
         url: webhookUrl,
-        secret: project.webhook_secret,
         auto_deploy: project.auto_deploy,
         branch: project.branch,
+        verified: Boolean(project.webhook_verified_at),
+        verified_at: project.webhook_verified_at ?? null,
       },
     },
   });
@@ -508,19 +535,33 @@ export const updateProjectAsAdmin = async (req: AuthRequest, res: Response) => {
   if (parsed.data.branch) project.branch = parsed.data.branch;
   await project.save();
 
-  res.json({ success: true, data: project });
+  res.json({ success: true, data: { auto_deploy: project.auto_deploy, branch: project.branch } });
 };
 
-export const listAllMachines = async (_req: AuthRequest, res: Response) => {
-  const machines = await Machine.find({}).sort({ createdAt: -1 }).lean();
+export const listAllMachines = async (req: AuthRequest, res: Response) => {
+  const { page, limit, skip } = pagination(req.query);
+  const ownerGroup = req.query.owner === "admin" || req.query.owner === "user" ? req.query.owner : "all";
+  const adminIds = await User.distinct("_id", { isAdmin: true });
+  const adminFilter = { owner: { $in: adminIds } };
+  const userFilter = { owner: { $nin: adminIds } };
+  const filter = ownerGroup === "admin" ? adminFilter
+    : ownerGroup === "user" ? userFilter : {};
+  const [machines, userMachines, adminMachines, ready, assignedProjects, defaultProjects] = await Promise.all([
+    Machine.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+    Machine.countDocuments(userFilter),
+    Machine.countDocuments(adminFilter),
+    Machine.countDocuments({ status: "ready" }),
+    Project.countDocuments({ machine: { $ne: null } }),
+    Project.countDocuments({ machine: null }),
+  ]);
 
   const ownerIds = [...new Set(machines.map((machine) => String(machine.owner)))];
   const [owners, projectCounts] = await Promise.all([
     User.find({ _id: { $in: ownerIds } })
-      .select("username name email avatar_url blocked")
+      .select("username name email avatar_url blocked isAdmin")
       .lean(),
     Project.aggregate([
-      { $match: { machine: { $ne: null } } },
+      { $match: { machine: { $in: machines.map((machine) => machine._id) } } },
       { $group: { _id: "$machine", total: { $sum: 1 } } },
     ]),
   ]);
@@ -529,14 +570,45 @@ export const listAllMachines = async (_req: AuthRequest, res: Response) => {
   const countByMachine = new Map(
     projectCounts.map((entry) => [String(entry._id), entry.total]),
   );
+  const total = ownerGroup === "admin" ? adminMachines : ownerGroup === "user" ? userMachines : adminMachines + userMachines;
 
   res.json({
     success: true,
     data: machines.map((machine) => ({
-      ...serializeMachine(machine as never, true),
+      ...serializeMachine(machine),
       owner: ownerMap.get(String(machine.owner)) ?? null,
       projectCount: countByMachine.get(String(machine._id)) ?? 0,
     })),
+    ownerGroup,
+    totals: { adminMachines, userMachines, ready, assignedProjects, defaultProjects },
+    pagination: { total, page, limit, pages: Math.ceil(total / limit) },
+  });
+};
+
+export const listDomains = async (req: AuthRequest, res: Response) => {
+  const { page, limit, skip } = pagination(req.query);
+  let dnsError: string | null = null;
+  const [projects, zone] = await Promise.all([
+    Project.find({ production_url: { $ne: "" } }).select("production_url").lean(),
+    env.CF_ZONE_ID && env.CF_API_TOKEN
+      ? readDomainZone().catch(() => {
+          dnsError = "Cloudflare DNS could not be read. Check the zone ID and token permissions.";
+          return null;
+        })
+      : Promise.resolve(null),
+  ]);
+  if (!zone && !dnsError) dnsError = "Cloudflare DNS is not configured.";
+  const baseDomain = zone?.name ?? normalizeHostname(env.DOMAIN ?? "");
+  const { rows, appCount } = baseDomain
+    ? domainInventory(baseDomain, zone, projects)
+    : { rows: [], appCount: 0 };
+
+  res.json({
+    data: rows.slice(skip, skip + limit),
+    pagination: { total: rows.length, page, limit, pages: Math.ceil(rows.length / limit) },
+    baseDomain,
+    appCount,
+    dnsError,
   });
 };
 
@@ -551,7 +623,7 @@ export const getMachineDetail = async (req: AuthRequest, res: Response) => {
 
   const [owner, projects] = await Promise.all([
     User.findById(machine.owner)
-      .select("username name email avatar_url blocked")
+      .select("username name email avatar_url blocked isAdmin")
       .lean(),
     Project.find({ machine: machine._id })
       .select("name username type status production_url version")
@@ -561,21 +633,31 @@ export const getMachineDetail = async (req: AuthRequest, res: Response) => {
   res.json({
     success: true,
     data: {
-      ...serializeMachine(machine, true),
+      ...serializeMachine(machine),
       owner,
       projects,
     },
   });
 };
 
+export const testMachineAsAdmin = async (req: AuthRequest, res: Response) => {
+  if (!mongoose.isValidObjectId(req.params.machine_id)) {
+    return res.status(400).json({ error: "Invalid machine id" });
+  }
+  const machine = await Machine.findById(req.params.machine_id);
+  if (!machine) return res.status(404).json({ error: "Machine not found" });
+
+  try {
+    res.json({ success: true, ...(await checkMachineConnection(machine)) });
+  } catch (error) {
+    res.status(502).json({
+      error: error instanceof Error ? error.message : "SSH connection failed",
+    });
+  }
+};
+
 function serializeDefaultMachine(machine: IDefaultMachine | null) {
   if (!machine) return { configured: false as const };
-
-  const secret = decryptSecret(
-    machine.authType === "password"
-      ? machine.password_enc
-      : machine.private_key_enc,
-  );
 
   return {
     configured: true as const,
@@ -588,9 +670,10 @@ function serializeDefaultMachine(machine: IDefaultMachine | null) {
     scripts_path: machine.scripts_path,
     hasPassword: Boolean(machine.password_enc),
     hasPrivateKey: Boolean(machine.private_key_enc),
-    secret_masked: maskSecret(secret),
     updated_by_username: machine.updated_by_username,
     tested_at: machine.tested_at,
+    prepared_at: machine.prepared_at,
+    specs: machine.specs,
     last_error: machine.last_error,
     updatedAt: machine.updatedAt,
   };
@@ -659,12 +742,22 @@ export const saveDefaultMachine = async (req: AuthRequest, res: Response) => {
     });
   }
 
+  const port = data.port ?? machine.port ?? 22;
+  const scriptsPath = data.scriptsPath || machine.scripts_path;
+  if (machine.host !== data.host || machine.port !== port ||
+      machine.username !== data.username || machine.scripts_path !== scriptsPath) {
+    machine.prepared_at = undefined;
+    machine.specs = undefined;
+    machine.tested_at = undefined;
+  } else if (newSecret || data.authType !== machine.authType) {
+    machine.tested_at = undefined;
+  }
   machine.name = data.name || machine.name || "Default deployment server";
   machine.host = data.host;
-  machine.port = data.port ?? machine.port ?? 22;
+  machine.port = port;
   machine.username = data.username;
   machine.authType = data.authType;
-  machine.scripts_path = data.scriptsPath || machine.scripts_path;
+  machine.scripts_path = scriptsPath;
 
   if (data.authType === "password") {
     machine.password_enc = data.password
@@ -761,6 +854,9 @@ export const setMachineAsDefault = async (req: AuthRequest, res: Response) => {
   defaultMachine.private_key_enc =
     source.authType === "privateKey" ? source.private_key_enc || "" : "";
   defaultMachine.scripts_path = source.scripts_path || "/opt/devpilot/scripts";
+  defaultMachine.prepared_at = source.prepared_at;
+  defaultMachine.specs = source.specs;
+  defaultMachine.tested_at = undefined;
   defaultMachine.updated_by_username = req.dbUser.username;
   defaultMachine.last_error = undefined;
   await defaultMachine.save();
@@ -813,6 +909,8 @@ export const prepareDefaultMachine = async (req: AuthRequest, res: Response) => 
     }
 
     machine.tested_at = new Date();
+    machine.prepared_at = machine.tested_at;
+    machine.specs = parseSpecsOutput(result.output) ?? undefined;
     machine.last_error = undefined;
     await machine.save();
     res.write(`\nMACHINE_STATUS:ready\n`);

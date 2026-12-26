@@ -18,8 +18,10 @@ import { getLastCommit } from "../utils/getUser";
 import { buildSyncScriptsScript } from "../utils/prepareScript";
 import {
   DeploymentCommit,
+  buildProjectStartCommand,
   executeRedeploy,
   fallbackCommit,
+  readDeploymentPort,
 } from "../services/deployment.service";
 import { deleteProjectCompletely } from "../services/project.service";
 import { deploymentEvents } from "../services/deploymentEvents.service";
@@ -127,43 +129,18 @@ export const deployProject = async (req: AuthRequest, res: Response) => {
     });
   }
 
-  const serverTypes = ["next", "express", "nest"];
+  const isServer = data.type !== "static" && data.type !== "react";
   const normalizedName = data.name.toLowerCase().trim();
   const existingProject = await Project.findOne({
     name: normalizedName,
     username: req.dbUser.username,
   });
 
-  const machineScope = machine
-    ? { machine: machine._id }
-    : { machine: { $exists: false } };
-
-  let assignedPort = data.port;
-  if (serverTypes.includes(data.type)) {
-    const sameMachine =
-      existingProject &&
-      String(existingProject.machine ?? "") === String(machine?._id ?? "");
-    if (sameMachine && existingProject.port) {
-      assignedPort = existingProject.port;
-    } else {
-      const existingServers = await Project.find({
-        type: { $in: serverTypes },
-        ...machineScope,
-      })
-        .select("port")
-        .lean();
-      const usedPorts = new Set(
-        existingServers
-          .map((item) => item.port)
-          .filter((port): port is number => typeof port === "number"),
-      );
-      let candidate = 5000;
-      while (usedPorts.has(candidate)) {
-        candidate += 1;
-      }
-      assignedPort = candidate;
-    }
-  }
+  const preferredPort = isServer && existingProject &&
+    existingProject.type !== "static" && existingProject.type !== "react" &&
+    String(existingProject.machine ?? "") === String(machine?._id ?? "")
+    ? existingProject.port
+    : undefined;
 
   const lastCommitRaw = token
     ? await getLastCommit(token, data.name, user.username).catch(() => null)
@@ -186,7 +163,7 @@ export const deployProject = async (req: AuthRequest, res: Response) => {
       main_dir: data.main_dir,
       run_script: data.run_script,
       typescript: data.typescript,
-      port: assignedPort,
+      port: preferredPort,
       build_script: data.build_script,
       environments: data.environments,
     },
@@ -270,7 +247,7 @@ export const deployProject = async (req: AuthRequest, res: Response) => {
         data.build_script?.trim() ??
         existingProject?.build_script ??
         "n/a",
-      port: assignedPort,
+      ...(isServer ? { port: readDeploymentPort(result.output) } : {}),
       main_dir:
         data.main_dir?.trim() ??
         existingProject?.main_dir ??
@@ -299,9 +276,8 @@ export const deployProject = async (req: AuthRequest, res: Response) => {
       deploying: false,
     };
 
-    const updateDoc = machine
-      ? { $set: projectPayload }
-      : { $set: projectPayload, $unset: { machine: 1 as const } };
+    const unset = { ...(!machine && { machine: 1 }), ...(!isServer && { port: 1 }) };
+    const updateDoc = { $set: projectPayload, $unset: unset };
 
     const savedProject = await Project.findOneAndUpdate(
       { name: normalizedName, username: req.dbUser.username },
@@ -561,17 +537,18 @@ async function setProjectPowerState(
         ? `api.${project.name.toLowerCase()}`
         : project.name.toLowerCase();
 
-    const command =
-      action === "stop"
-        ? `pm2 stop ${pm2Name}`
-        : `cd /var/www/${project.name.toLowerCase()} && (pm2 restart ${pm2Name} || pm2 start ${JSON.stringify(
-            project.run_script || "npm run start",
-          )} --name ${pm2Name})`;
-
     const connection = await resolveProjectConnection(project);
-    const result = await withConnection(connection, (client) =>
-      execRemote(client, command),
-    );
+    const result = await withConnection(connection, async (client) => {
+      if (action === "stop") return execRemote(client, `pm2 stop ${shellQuote(pm2Name)}`);
+
+      const sync = await runScriptRemote(client, buildSyncScriptsScript({
+        scriptsPath: connection.scriptsPath,
+        sudoPassword: connection.password,
+      }));
+      if (sync.code !== 0) return sync;
+      const command = buildProjectStartCommand(project, connection.scriptsPath);
+      return execRemote(client, `${buildRemoteEnvPrefix(connection)}${command}`);
+    });
 
     if (result.code !== 0) {
       res.status(500).json({
@@ -581,6 +558,7 @@ async function setProjectPowerState(
       return;
     }
 
+    if (action === "start") project.port = readDeploymentPort(result.output);
     project.status = action === "start" ? "active" : "stopped";
     await project.save();
 

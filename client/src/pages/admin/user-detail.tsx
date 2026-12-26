@@ -1,10 +1,10 @@
+import { AdminPageSkeleton } from "@/components/admin/loading";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Cpu,
   HardDrive,
-  Loader2,
   MemoryStick,
   Server,
   ShieldCheck,
@@ -103,13 +103,7 @@ export default function AdminUserDetail() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
+  if (loading) return <AdminPageSkeleton variant="detail" />;
 
   if (!data) {
     return (
@@ -126,7 +120,7 @@ export default function AdminUserDetail() {
   return (
     <div className="space-y-6">
       <Button variant="ghost" size="sm" asChild>
-        <Link to="/dashboard/users">
+        <Link to="/dashboard/manageusers">
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to users
         </Link>
@@ -158,6 +152,8 @@ export default function AdminUserDetail() {
               Joined {formatDate(user.createdAt)} · Last login{" "}
               {formatDate(user.lastLoginAt)}
             </p>
+            {user.location && <p className="mt-1 text-xs text-muted-foreground">{user.location}</p>}
+            {user.bio && <p className="mt-1 text-sm">{user.bio}</p>}
           </div>
         </div>
 
@@ -208,6 +204,9 @@ export default function AdminUserDetail() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <StatCard label="Repositories" value={
+          user.authProvider === "local" ? "—" : user.repositoryCount ?? "Not synced"
+        } />
         <StatCard label="Projects" value={formatNumber(insights.projects)} />
         <StatCard label="Live apps" value={formatNumber(insights.liveProjects)} />
         <StatCard
@@ -314,8 +313,8 @@ export default function AdminUserDetail() {
                     <dt>auth</dt>
                     <dd className="truncate text-foreground">
                       {machine.authType === "password"
-                        ? machine.password_masked || "(password)"
-                        : machine.privateKey_masked || "(private key)"}
+                        ? `Password ${machine.hasPassword ? "configured" : "missing"}`
+                        : `Private key ${machine.hasPrivateKey ? "configured" : "missing"}`}
                     </dd>
                   </div>
                 </dl>
@@ -375,7 +374,11 @@ export default function AdminUserDetail() {
                 recentDeployments.map((deployment) => (
                   <TableRow key={deployment._id}>
                     <TableCell className="font-medium">
-                      {deployment.project_name}
+                      {deployment.project ? (
+                        <Link className="hover:underline" to={`/dashboard/projects/${deployment.project}`}>
+                          {deployment.project_name}
+                        </Link>
+                      ) : deployment.project_name}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {deployment.version ?? "—"}

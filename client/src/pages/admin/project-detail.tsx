@@ -1,3 +1,4 @@
+import { AdminPageSkeleton } from "@/components/admin/loading";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -17,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { LoadingStatus, Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -40,23 +42,26 @@ import {
 import { formatDate, formatNumber } from "@/lib/format";
 
 interface AdminProjectDetailResponse {
-  project: ProjectDetailsData & {
-    webhook_secret?: string;
-    repo?: string;
-  };
+  project: ProjectDetailsData;
   deployments: Deployment[];
+  deploymentCount: number;
   machine: Machine | null;
   stats: ProjectStats | null;
   webhook: {
     url: string;
-    secret?: string;
     auto_deploy: boolean;
     branch: string;
+    verified: boolean;
+    verified_at: string | null;
   };
 }
 
 export default function AdminProjectDetail() {
   const { projectId } = useParams();
+  return <ProjectDetails key={projectId} projectId={projectId} />;
+}
+
+function ProjectDetails({ projectId }: { projectId?: string }) {
   const navigate = useNavigate();
   const [data, setData] = useState<AdminProjectDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -113,7 +118,6 @@ export default function AdminProjectDetail() {
     if (!projectId) return;
     setBusy(true);
     try {
-      await api("/admin/stats/refresh", { method: "POST" });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Refresh failed");
@@ -144,7 +148,7 @@ export default function AdminProjectDetail() {
   const startLogs = () => {
     if (!projectId) return;
     sourceRef.current?.close();
-    setLogs(["Connecting..."]);
+    setLogs([]);
     setStreaming(true);
     const source = new EventSource(
       `${BASE_URL}/admin/projects/${projectId}/logs/stream`,
@@ -152,9 +156,6 @@ export default function AdminProjectDetail() {
     );
     sourceRef.current = source;
 
-    source.addEventListener("connected", () => {
-      setLogs(["Connected — fetching latest logs..."]);
-    });
     source.addEventListener("complete", () => {
       setStreaming(false);
       source.close();
@@ -172,6 +173,7 @@ export default function AdminProjectDetail() {
       }
     };
     source.onerror = () => {
+      setLogs((previous) => previous.length ? previous : ["Could not load runtime logs."]);
       setStreaming(false);
       source.close();
     };
@@ -181,13 +183,7 @@ export default function AdminProjectDetail() {
     navigator.clipboard?.writeText(value);
   };
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
+  if (loading) return <AdminPageSkeleton variant="detail" />;
 
   if (!data) {
     return (
@@ -197,7 +193,10 @@ export default function AdminProjectDetail() {
     );
   }
 
-  const { project, deployments, machine, stats, webhook } = data;
+  const { project, deployments, deploymentCount, machine, stats, webhook } = data;
+  const repository = /^https?:\/\//i.test(project.clone_url ?? "")
+    ? project.clone_url.replace(/\.git$/, "")
+    : null;
 
   return (
     <div className="space-y-6">
@@ -240,15 +239,13 @@ export default function AdminProjectDetail() {
             ) : (
               <span className="text-muted-foreground">Not deployed yet</span>
             )}
-            <a
-              href={`https://github.com/${project.username}/${project.name}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-muted-foreground hover:underline"
-            >
-              <Github className="h-3.5 w-3.5" />
-              Repository
-            </a>
+            {repository ? (
+              <a href={repository} target="_blank" rel="noreferrer"
+                className="inline-flex items-center gap-1.5 break-all text-muted-foreground hover:underline">
+                <Github className="h-3.5 w-3.5 shrink-0" />
+                {repository}
+              </a>
+            ) : project.clone_url}
           </div>
         </div>
 
@@ -295,12 +292,31 @@ export default function AdminProjectDetail() {
           label="App size"
           value={formatBytes(stats?.size_bytes ?? project.stats?.size_bytes ?? 0)}
         />
-        <StatCard label="Deployments" value={formatNumber(deployments.length)} />
+        <StatCard label="Deployments" value={formatNumber(deploymentCount)} />
         <StatCard
           label="Last deployed"
           value={formatDate(project.last_deployed_at)}
         />
       </div>
+
+      <section className="rounded-xl border bg-card p-4">
+        <h3 className="mb-3 text-sm font-semibold">Project configuration</h3>
+        <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-3">
+          {[
+            ["Root directory", project.main_dir],
+            ["Package manager", project.package_manager],
+            ["TypeScript", project.typescript ? "Enabled" : "Disabled"],
+            ["Port", project.port],
+            ["Build script", project.build_script],
+            ["Run script", project.run_script],
+          ].map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="break-all font-mono text-xs">{value || "—"}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="rounded-xl border border-border bg-card p-4">
@@ -346,7 +362,14 @@ export default function AdminProjectDetail() {
           )}
 
           <div className="mt-4 border-t border-border pt-3">
-            <p className="text-sm font-medium">Webhook</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-medium">Webhook</p>
+              <StatusBadge status={webhook.verified ? "verified" : "pending"} />
+              <span className="text-xs text-muted-foreground">
+                Auto deploy {webhook.auto_deploy ? "enabled" : "disabled"} · {webhook.branch}
+              </span>
+            </div>
+            {webhook.verified_at && <p className="text-xs text-muted-foreground">Verified {formatDate(webhook.verified_at)}</p>}
             <div className="mt-1 flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 text-xs">
                 {webhook.url}
@@ -359,24 +382,6 @@ export default function AdminProjectDetail() {
                 <Copy className="h-3.5 w-3.5" />
               </Button>
             </div>
-            {webhook.secret && (
-              <div className="mt-1 flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 text-xs">
-                  secret: {showEnv ? webhook.secret : "••••••••••••"}
-                </code>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setShowEnv((prev) => !prev)}
-                >
-                  {showEnv ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </Button>
-              </div>
-            )}
           </div>
         </section>
 
@@ -436,7 +441,15 @@ export default function AdminProjectDetail() {
           </Button>
         </div>
         <ScrollArea className="h-[260px] rounded-xl border border-border bg-muted/30 p-3">
-          {logs.length === 0 ? (
+          {streaming && logs.length === 0 ? (
+            <LoadingStatus label="Loading runtime logs">
+              <div className="space-y-3">
+                <Skeleton className="h-3 w-3/4" />
+                <Skeleton className="h-3 w-5/6" />
+                <Skeleton className="h-3 w-1/2" />
+              </div>
+            </LoadingStatus>
+          ) : logs.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               Load logs to tail the PM2 and nginx logs for this app.
             </p>
@@ -462,13 +475,14 @@ export default function AdminProjectDetail() {
                 <TableHead>Commit</TableHead>
                 <TableHead>Duration</TableHead>
                 <TableHead>When</TableHead>
+                <TableHead>Logs</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {deployments.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={6}
+                    colSpan={7}
                     className="py-10 text-center text-muted-foreground"
                   >
                     No deployments yet
@@ -501,6 +515,16 @@ export default function AdminProjectDetail() {
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {formatDate(deployment.createdAt)}
+                    </TableCell>
+                    <TableCell>
+                      {deployment.logs || deployment.error ? (
+                        <details className="min-w-24 text-xs">
+                          <summary className="cursor-pointer">Build logs</summary>
+                          <pre className="mt-2 max-h-48 max-w-72 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2">
+                            {deployment.logs || deployment.error}
+                          </pre>
+                        </details>
+                      ) : "—"}
                     </TableCell>
                   </TableRow>
                 ))

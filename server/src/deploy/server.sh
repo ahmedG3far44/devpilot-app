@@ -2,6 +2,8 @@
 
 set -Eeuo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/server-runtime.sh"
+
 export GIT_TERMINAL_PROMPT=0
 
 SUDO_PASS=""
@@ -265,6 +267,9 @@ output_json() {
         --arg error_step "$CURRENT_STEP" \
         --arg message "$message" \
         '{project: $project, status: $status, url: $url, port: $port, pm2_name: $pm2_name, status_code: $status_code, error_step: $error_step, message: $message}'
+    if [[ "$status" == "success" ]]; then
+        printf 'DEPLOY_PORT:%s\n' "$PORT"
+    fi
     exit $([ "$status" == "success" ] && echo 0 || echo 1)
 }
 
@@ -283,7 +288,7 @@ trap 'error_handler' ERR
 CURRENT_STEP="Parameter Validation"
 echo -e "🔎 [1/11] Validating input parameters..."
 
-REQUIRED_VARS=(PROJECT_NAME REPO_URL BRANCH APP_TYPE PORT DOMAIN CF_ZONE_ID CF_API_TOKEN EC2_HOST_IP)
+REQUIRED_VARS=(PROJECT_NAME REPO_URL BRANCH APP_TYPE DOMAIN CF_ZONE_ID CF_API_TOKEN EC2_HOST_IP)
 MISSING_VARS=()
 for v in "${REQUIRED_VARS[@]}"; do
     if [ -z "${!v:-}" ]; then
@@ -312,7 +317,7 @@ case "$APP_TYPE_NORMALIZED" in
         ;;
 esac
 
-echo -e "   ✅ Deploying '$PROJECT_NAME' (type: $APP_TYPE_NORMALIZED) → https://$FULL_DOMAIN (pm2: $PM2_NAME, port: $PORT)"
+echo -e "   ✅ Deploying '$PROJECT_NAME' (type: $APP_TYPE_NORMALIZED) → https://$FULL_DOMAIN (pm2: $PM2_NAME, preferred port: ${PORT:-auto})"
 
 # ---------------------------------------------------------------------
 # STEP 2: Check app exists — clone or pull in /var/www/
@@ -396,8 +401,6 @@ if [ -f ".env" ]; then
         ENV_MAP["$key"]="$value"
     done < ".env"
 fi
-
-ENV_MAP["PORT"]="$PORT"
 
 ENV_CONTENT=""
 if [ -n "$ENV_B64" ]; then
@@ -490,56 +493,12 @@ else
 fi
 
 # ---------------------------------------------------------------------
-# STEP 7: Run/restart as a PM2 service
+# STEPS 7–8: Start PM2 and configure the Nginx proxy
 # ---------------------------------------------------------------------
 CURRENT_STEP="PM2 Deployment"
-echo -e "♻️  [7/11] Starting/Restarting with PM2 as '$PM2_NAME'..."
+echo -e "♻️  [7–8/11] Starting/Restarting with PM2 as '$PM2_NAME'..."
 
-if [ "$APP_TYPE_NORMALIZED" == "next" ]; then
-    FINAL_RUN_CMD="$RUN_CMD -- -p $PORT"
-else
-    FINAL_RUN_CMD="$RUN_CMD"
-fi
-
-if pm2 show "$PM2_NAME" > /dev/null 2>&1; then
-    echo -e "   🔄 Restarting existing process $PM2_NAME..."
-    PORT="$PORT" pm2 restart "$PM2_NAME" --update-env
-else
-    echo -e "   ✨ Starting new process $PM2_NAME on port $PORT..."
-    PORT="$PORT" pm2 start "$FINAL_RUN_CMD" --name "$PM2_NAME"
-fi
-
-pm2 save > /dev/null 2>&1 || true
-
-# ---------------------------------------------------------------------
-# STEP 8: Configure Nginx reverse proxy
-# ---------------------------------------------------------------------
-CURRENT_STEP="Nginx Proxy Configuration"
-echo -e "⚙️  [8/11] Configuring Nginx Reverse Proxy ($FULL_DOMAIN → localhost:$PORT)..."
-TMP_NGINX_CONF="/tmp/devpilot-nginx-${FULL_DOMAIN}.conf"
-cat <<EOF > "$TMP_NGINX_CONF"
-server {
-    listen 80;
-    server_name $FULL_DOMAIN;
-    access_log /var/log/nginx/$FULL_DOMAIN.access.log;
-    error_log /var/log/nginx/$FULL_DOMAIN.error.log;
-    location / {
-        proxy_pass http://localhost:$PORT;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host \$host;
-        proxy_cache_bypass \$http_upgrade;
-        proxy_buffering off;
-        proxy_read_timeout 600;
-        proxy_send_timeout 600;
-        gzip off;
-    }
-}
-EOF
-write_nginx_site "$FULL_DOMAIN" "$TMP_NGINX_CONF"
-run_sudo nginx -t
-run_sudo systemctl reload nginx
+start_server_runtime "${PORT:-}" "$RUN_CMD"
 
 # ---------------------------------------------------------------------
 # STEP 9: Create/validate Cloudflare DNS record + wait for propagation

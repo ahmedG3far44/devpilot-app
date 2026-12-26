@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import Seo from "@/components/Seo";
+import { MachineCardsSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -257,9 +258,7 @@ export default function MachinesPage() {
       )}
 
       {loading ? (
-        <div className="flex justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </div>
+        <MachineCardsSkeleton />
       ) : machines.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-20 text-center">
           <Server className="mb-4 h-12 w-12 text-muted-foreground/50" />

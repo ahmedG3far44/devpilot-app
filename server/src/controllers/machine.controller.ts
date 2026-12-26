@@ -6,13 +6,14 @@ import { AuthRequest } from "../types";
 import DefaultMachine from "../models/DefaultMachine";
 import Machine, { IMachine } from "../models/Machine";
 import Project from "../models/Project";
-import { decryptSecret, encryptSecret, maskSecret } from "../utils/crypto";
+import { decryptSecret, encryptSecret } from "../utils/crypto";
 import {
   execRemote,
   openConnection,
   resolveMachineConnection,
   runScriptRemote,
   waitForReady,
+  withConnection,
 } from "../utils/ssh";
 import { buildPrepareScript, parseSpecsOutput } from "../utils/prepareScript";
 
@@ -38,9 +39,13 @@ const updateMachineSchema = z.object({
   privateKey: z.string().optional(),
 });
 
-export function serializeMachine(machine: IMachine, includeSecrets = false) {
-  const password = decryptSecret(machine.password_enc);
-  const privateKey = decryptSecret(machine.private_key_enc);
+type MachineSummarySource = Pick<IMachine,
+  "_id" | "name" | "host" | "port" | "username" | "authType" | "scripts_path"
+  | "status" | "specs" | "installed_tools" | "last_error" | "prepared_at"
+  | "owner_username" | "createdAt" | "updatedAt" | "password_enc" | "private_key_enc"
+>;
+
+export function serializeMachine(machine: MachineSummarySource) {
   return {
     _id: machine._id,
     name: machine.name,
@@ -59,14 +64,21 @@ export function serializeMachine(machine: IMachine, includeSecrets = false) {
     updatedAt: machine.updatedAt,
     hasPassword: !!machine.password_enc,
     hasPrivateKey: !!machine.private_key_enc,
-    ...(includeSecrets
-      ? {
-          password: password || undefined,
-          privateKey: privateKey || undefined,
-          password_masked: maskSecret(password),
-          privateKey_masked: maskSecret(privateKey),
-        }
-      : {}),
+  };
+}
+
+export async function checkMachineConnection(machine: IMachine) {
+  const startedAt = Date.now();
+  const connection = await resolveMachineConnection(machine, false);
+  const result = await withConnection(connection, (client) =>
+    execRemote(client, "echo DEVPILOT_OK && uname -a"),
+  );
+  if (!result.output.includes("DEVPILOT_OK")) {
+    throw new Error(result.error || "Unexpected SSH response");
+  }
+  return {
+    latency_ms: Date.now() - startedAt,
+    output: result.output.trim().split("\n").slice(-1)[0],
   };
 }
 
@@ -246,28 +258,8 @@ export const testMachine = async (req: AuthRequest, res: Response) => {
     return res.status(404).json({ error: "Machine not found" });
   }
 
-  const startedAt = Date.now();
   try {
-    const connection = await resolveMachineConnection(machine, false);
-    const result = await (async () => {
-      const client = openConnection(connection);
-      try {
-        await waitForReady(client);
-        return await execRemote(client, "echo DEVPILOT_OK && uname -a");
-      } finally {
-        client.end();
-      }
-    })();
-
-    if (!result.output.includes("DEVPILOT_OK")) {
-      return res.status(502).json({ success: false, error: result.error || "Unexpected SSH response" });
-    }
-
-    res.json({
-      success: true,
-      latency_ms: Date.now() - startedAt,
-      output: result.output.trim().split("\n").slice(-1)[0],
-    });
+    res.json({ success: true, ...(await checkMachineConnection(machine)) });
   } catch (error) {
     res.status(502).json({
       success: false,

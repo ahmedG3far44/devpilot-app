@@ -7,6 +7,7 @@ export interface IUser extends Document {
     email: string;
     avatar_url: string;
     repos_url: string;
+    repositoryCount?: number;
     location?: string;
     bio?: string;
     isAdmin: boolean;
@@ -53,6 +54,7 @@ const UserSchema = new Schema<IUser>({
         required: true,
         trim: true
     },
+    repositoryCount: { type: Number, min: 0 },
     location: {
         type: String,
         trim: true

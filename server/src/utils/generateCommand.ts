@@ -99,16 +99,11 @@ export function buildDeployCommand(
   }
 
   if (type === "next" || type === "express" || type === "nest") {
-    if (!port) {
-      throw new Error("PORT is required for server applications");
-    }
-
-    const PORT = port.toString();
     const RUN_CMD = (run_script ?? "").trim() || "npm run start";
 
     const serverFlags = [
       ...baseFlags.slice(0, 4),
-      `--port ${shellQuote(PORT)}`,
+      `--port ${shellQuote(String(port ?? ""))}`,
       ...baseFlags.slice(4),
       `--run_cmd ${shellQuote(RUN_CMD)}`,
     ];

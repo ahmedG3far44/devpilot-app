@@ -1,13 +1,15 @@
 import {Router} from "express";
 import {authMiddleware} from "../middlewares/auth";
+import {memberMiddleware} from "../middlewares/member";
 import {detectProjectType, getProjectById, getProjectsList} from "../controllers/project.controller";
 
 
 const router = Router();
 
 
-router.get("/", authMiddleware, getProjectsList);
-router.get("/detect", authMiddleware, detectProjectType);
+router.use(authMiddleware, memberMiddleware);
+router.get("/", getProjectsList);
+router.get("/detect", detectProjectType);
 router.get("/:project_id", getProjectById);
 
 export default router;

@@ -2,6 +2,15 @@ import type { RepoCardProps } from "@/types";
 import { Link, useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useProject } from "@/context/projects/ProjectsContext";
+import { githubRepositoryPath } from "@/lib/github";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 import {
   Card,
@@ -23,6 +32,8 @@ import {
   ClipboardCheck,
   Copy,
   Clock,
+  ChevronDown,
+  History,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -76,7 +87,13 @@ export function RepoCard({
   showDeployButton = true,
 }: RepoCardProps) {
   const navigate = useNavigate();
+  const { projects, loading: projectsLoading } = useProject();
   const [copied, setCopied] = useState<boolean>(false);
+  const repository = githubRepositoryPath(repo.clone_url)?.toLowerCase();
+  const deployments = repository ? projects.filter((project) =>
+    project._id && project.is_deployed !== false &&
+    githubRepositoryPath(project.clone_url)?.toLowerCase() === repository,
+  ) : [];
 
   const handleCopyRepoUrl = async () => {
     try {
@@ -221,10 +238,38 @@ export function RepoCard({
           </div>
 
           {showDeployButton && (
-            <Button onClick={handleDeploy} className="w-full">
-              <HardDriveUpload />
-              Deploy repository
-            </Button>
+            deployments.length > 1 ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" className="w-full">
+                    <History />
+                    View Deployments
+                    <ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="center" className="min-w-48">
+                  {deployments.map((project) => (
+                    <DropdownMenuItem key={project._id} asChild>
+                      <Link to={`/deployments/${project._id}`}>{project.name}</Link>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : deployments.length === 1 ? (
+              <Button variant="outline" className="w-full" asChild>
+                <Link to={`/deployments/${deployments[0]._id}`}>
+                  <History />
+                  View Deployments
+                </Link>
+              </Button>
+            ) : projectsLoading ? (
+              <Skeleton className="h-9 w-full" />
+            ) : (
+              <Button onClick={handleDeploy} className="w-full">
+                <HardDriveUpload />
+                Deploy repository
+              </Button>
+            )
           )}
         </div>
       </CardContent>

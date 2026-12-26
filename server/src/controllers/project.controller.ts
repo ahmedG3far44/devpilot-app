@@ -61,7 +61,7 @@ export const getProjectById = async (req: AuthRequest, res: Response) => {
     throw new AppError("Project ID is required", 400);
   }
 
-  const project = await Project.findById(projectId);
+  const project = await Project.findOne({ _id: projectId, username: user.username });
   if (!project) {
     throw new AppError("Project not found", 404);
   }

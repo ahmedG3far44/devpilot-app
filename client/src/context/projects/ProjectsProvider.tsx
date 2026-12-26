@@ -8,7 +8,7 @@ const ProjectsProvider: FC<PropsWithChildren> = ({ children }) => {
   const [projects, setProjectsList] = useState<ProjectData[]>([]);
   const [logs] = useState<string[]>([]);
 
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState(true);
   const [redeploying, setRedeploying] = useState(false);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);

@@ -1,5 +1,8 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import Seo from "@/components/Seo";
+import { DeploymentDetailsSkeleton } from "@/components/PageSkeletons";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { PageLoadingIndicator } from "@/components/ui/skeleton";
 import {
   GitBranch,
   Clock,
@@ -56,6 +59,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn, formatDuration, formatTimestamp } from "@/lib/utils";
+import { githubRepositoryPath } from "@/lib/github";
+import { formatProjectPort } from "@/lib/format";
 import { useProject } from "@/context/projects/ProjectsContext";
 import { useNavigate, useParams } from "react-router-dom";
 import DeploymentLogs from "@/components/DeploymentLogs";
@@ -82,10 +87,15 @@ const BASE_URL = import.meta.env.VITE_BASE_URL as string;
 
 export default function DeploymentDetails() {
   const { projectId } = useParams();
+  return <DeploymentDetailsPage key={projectId} projectId={projectId!} />;
+}
+
+function DeploymentDetailsPage({ projectId }: { projectId: string }) {
   const { deleteProject, getProjectDetailsById, deleting } = useProject();
   const [projectData, setProjectData] = useState<ProjectDetailsData | null>(
     null,
   );
+  const [loadFailed, setLoadFailed] = useState(false);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [webhook, setWebhook] = useState<{
     url: string;
@@ -116,14 +126,18 @@ export default function DeploymentDetails() {
 
   async function fetchProjectDetails() {
     try {
-      const data = await getProjectDetailsById(projectId!);
-      if (data) {
+      const data = await getProjectDetailsById(projectId);
+      if (data?.project) {
         setProjectData(data.project);
         setDeployments(data.deployments || []);
         setWebhook(data.webhook ?? null);
         setMachine(data.machine ?? null);
+        setLoadFailed(false);
+      } else {
+        setLoadFailed(true);
       }
     } catch (error) {
+      setLoadFailed(true);
       console.error("Failed to fetch project details:", error);
     }
   }
@@ -303,13 +317,25 @@ export default function DeploymentDetails() {
   }, [projectId]);
 
   if (!projectData) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Loading project details...</p>
-        </div>
-      </div>
+    return loadFailed ? (
+      <Alert variant="destructive" className="mx-auto my-8 max-w-xl">
+        <AlertCircle />
+        <AlertTitle>Could not load deployment details</AlertTitle>
+        <AlertDescription>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLoadFailed(false);
+              void fetchProjectDetails();
+            }}
+          >
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
+    ) : (
+      <DeploymentDetailsSkeleton />
     );
   }
 
@@ -319,14 +345,7 @@ export default function DeploymentDetails() {
   const displayUptime = uptimeString || "N/A";
 
   if (deleting) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="h-8 w-8 animate-spin text-destructive" />
-          <p className="text-sm text-muted-foreground">Deleting project...</p>
-        </div>
-      </div>
-    );
+    return <PageLoadingIndicator label="Deleting project…" />;
   }
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -416,6 +435,7 @@ export default function DeploymentDetails() {
             />
             <DeploymentAutomation
               projectId={projectData._id}
+              repositoryUrl={projectData.clone_url}
               initial={webhook}
               onSaved={fetchProjectDetails}
             />
@@ -752,6 +772,18 @@ function ProjectConfiguration({
               {projectData.branch || "main"}
             </span>
           </div>
+        </div>
+        <Separator />
+        <div className="space-y-1">
+          <Label htmlFor="project-port" className="text-xs text-muted-foreground">
+            Port Number
+          </Label>
+          <Input
+            id="project-port"
+            className="font-mono"
+            value={formatProjectPort(projectData.type, projectData.port)}
+            readOnly
+          />
         </div>
         <Separator />
         <div className="space-y-1">
@@ -1205,10 +1237,12 @@ function WebhookEventsCard({
 
 function DeploymentAutomation({
   projectId,
+  repositoryUrl,
   initial,
   onSaved,
 }: {
   projectId: string;
+  repositoryUrl: string;
   initial: {
     url: string;
     secret: string;
@@ -1217,6 +1251,8 @@ function DeploymentAutomation({
   } | null;
   onSaved: () => Promise<void>;
 }) {
+  const repository = githubRepositoryPath(repositoryUrl);
+  const addWebhookUrl = repository && `https://github.com/${repository}/settings/hooks/new`;
   const [enabled, setEnabled] = useState(initial?.auto_deploy ?? false);
   const [branch, setBranch] = useState(initial?.branch ?? "main");
   const [webhookUrl, setWebhookUrl] = useState(initial?.url ?? "");
@@ -1363,8 +1399,17 @@ function DeploymentAutomation({
             </button>
           </div>
         </div>
+        {addWebhookUrl && (
+          <Button asChild variant="outline" size="sm" className="w-full">
+            <a href={addWebhookUrl} target="_blank" rel="noopener noreferrer">
+              <ExternalLink aria-hidden="true" />
+              Add webhook on GitHub
+            </a>
+          </Button>
+        )}
         <p className="text-xs text-muted-foreground">
-          In GitHub: Settings → Webhooks → Add webhook. Content type{" "}
+          {!addWebhookUrl && "In GitHub: Settings → Webhooks → Add webhook. "}
+          Content type{" "}
           <span className="font-mono">application/json</span>, events{" "}
           <span className="font-mono">push</span> and{" "}
           <span className="font-mono">pull_request</span>.

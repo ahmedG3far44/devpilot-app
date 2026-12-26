@@ -1,10 +1,10 @@
+import { AdminPageSkeleton } from "@/components/admin/loading";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity,
   FolderGit2,
   HardDrive,
-  Loader2,
   RefreshCw,
   Rocket,
   Server,
@@ -72,13 +72,7 @@ export default function AdminInsights() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
+  if (loading) return <AdminPageSkeleton variant="insights" />;
 
   if (!overview) {
     return (
@@ -315,7 +309,7 @@ export default function AdminInsights() {
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-sm font-semibold">Newest users</h3>
             <Link
-              to="/dashboard/users"
+              to="/dashboard/manageusers"
               className="text-xs font-medium text-primary hover:underline"
             >
               View all
@@ -325,7 +319,7 @@ export default function AdminInsights() {
             {recentUsers.map((user) => (
               <Link
                 key={user._id}
-                to={`/dashboard/users/${user._id}`}
+                to={`/dashboard/manageusers/${user._id}`}
                 className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-accent/30"
               >
                 <img

@@ -2,6 +2,7 @@ import { Router } from "express";
 
 import { authMiddleware } from "../middlewares/auth";
 import { adminMiddleware } from "../middlewares/admin";
+import { createMachine } from "../controllers/machine.controller";
 import {
   createPlan,
   deletePlan,
@@ -13,6 +14,7 @@ import {
   getSettings,
   getUserDetail,
   listAllMachines,
+  listDomains,
   listPlans,
   listProjects,
   listUsers,
@@ -22,6 +24,7 @@ import {
   setMachineAsDefault,
   streamProjectLogsAsAdmin,
   testDefaultMachine,
+  testMachineAsAdmin,
   updatePlan,
   updateProjectAsAdmin,
   updateSettings,
@@ -46,7 +49,10 @@ router.delete("/projects/:project_id", deleteProjectAsAdmin);
 router.get("/projects/:project_id/logs/stream", streamProjectLogsAsAdmin);
 
 router.get("/machines", listAllMachines);
+router.post("/machines", createMachine);
+router.get("/domains", listDomains);
 router.get("/machines/:machine_id", getMachineDetail);
+router.post("/machines/:machine_id/test", testMachineAsAdmin);
 router.post("/machines/:machine_id/set-default", setMachineAsDefault);
 
 router.get("/default-machine", getDefaultMachine);

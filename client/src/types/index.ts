@@ -13,6 +13,7 @@ export interface IUser {
     avatar_url: string;
     bio: string;
     repos_url: string;
+    repositoryCount?: number;
     location: string;
     isAdmin: boolean;
     blocked: boolean;
@@ -159,6 +160,7 @@ export interface ProjectFormData {
 
 export interface ProjectData {
     _id?: string;
+    is_deployed?: boolean;
     name: string;
     clone_url: string;
     run_script: string;
@@ -185,7 +187,7 @@ export interface ProjectDetailsData {
     run_script: string;
     command: string;
     package_manager: string;
-    port: number;
+    port?: number;
     type: ProjectType;
     typescript: boolean;
     status: ProjectStatus;
@@ -371,9 +373,10 @@ export interface AdminDefaultMachine {
     scripts_path?: string;
     hasPassword?: boolean;
     hasPrivateKey?: boolean;
-    secret_masked?: string;
     updated_by_username?: string;
     tested_at?: string;
+    prepared_at?: string;
+    specs?: MachineSpecs;
     last_error?: string;
     updatedAt?: string;
 }

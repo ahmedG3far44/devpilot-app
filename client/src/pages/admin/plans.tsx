@@ -1,3 +1,4 @@
+import { AdminPageSkeleton } from "@/components/admin/loading";
 import { useCallback, useEffect, useState } from "react";
 import { Check, Layers, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -194,9 +195,7 @@ export default function AdminPlans() {
       )}
 
       {loading ? (
-        <div className="flex justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </div>
+        <AdminPageSkeleton variant="table" />
       ) : plans.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
           No plans yet. Create the first one.

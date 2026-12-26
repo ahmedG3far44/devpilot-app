@@ -1,3 +1,4 @@
+import { AdminPageSkeleton } from "@/components/admin/loading";
 import { useEffect, useState } from "react";
 import { Loader2, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -101,13 +102,7 @@ export default function AdminSettingsPage() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
+  if (loading) return <AdminPageSkeleton variant="form" />;
 
   if (!settings) {
     return (

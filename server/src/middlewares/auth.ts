@@ -9,6 +9,7 @@ export const authMiddleware = async (
   res: Response,
   next: NextFunction,
 ) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const token = req.cookies?.session;
 
@@ -18,12 +19,13 @@ export const authMiddleware = async (
 
     const decoded = Jwt.verify(token, env.JWT_SECRET!) as JwtPayload;
 
-    if (!decoded || typeof decoded !== "object") {
+    if (!decoded || typeof decoded.username !== "string" ||
+        !["string", "number"].includes(typeof decoded.id)) {
       return res.status(401).json({ error: "Invalid token" });
     }
 
-    const dbUser = await User.findOne({ username: decoded.username }).select(
-      "_id username isAdmin blocked plan",
+    const dbUser = await User.findOne({ username: decoded.username, githubId: decoded.id }).select(
+      "_id username isAdmin blocked plan authProvider",
     );
 
     if (!dbUser) {
@@ -33,6 +35,8 @@ export const authMiddleware = async (
     if (dbUser.blocked) {
       return res.status(403).json({ error: "Account suspended. Contact support." });
     }
+
+    if (dbUser.authProvider === "local") delete req.cookies.access_token;
 
     req.user = {
       id: decoded.id,

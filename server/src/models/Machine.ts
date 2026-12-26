@@ -38,7 +38,7 @@ export interface IMachine extends Document {
   updatedAt: Date;
 }
 
-const SpecsSchema = new Schema<IMachineSpecs>(
+export const SpecsSchema = new Schema<IMachineSpecs>(
   {
     cpu_cores: Number,
     ram_mb: Number,

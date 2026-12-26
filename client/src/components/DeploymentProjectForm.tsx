@@ -3,6 +3,7 @@ import Seo from "./Seo";
 import { Navigate, useParams } from "react-router-dom";
 import { useAuth } from "@/context/auth/AuthContext";
 import { useDeploy } from "@/context/deploy/DeployContext";
+import { useProject } from "@/context/projects/ProjectsContext";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import {
@@ -207,6 +208,7 @@ const DeploymentProjectForm = () => {
   const { repoName } = useParams();
   const { handleDeploy, isDeploying, logs, deploymentResult, resetDeploy } =
     useDeploy();
+  const { getProjectsList: refreshProjects } = useProject();
 
   const [projects, setProjectsList] = useState<ProjectData[]>([]);
   const [envInputMode, setEnvInputMode] = useState<"individual" | "bulk">(
@@ -244,17 +246,11 @@ const DeploymentProjectForm = () => {
       repo.name.toLowerCase().trim() === repoName?.toLocaleLowerCase().trim(),
   );
 
-  const getAvailablePortNumber = (deployedProjects: ProjectData[]) => {
-    const totalProjects = deployedProjects.length;
-    return 4000 + totalProjects + 1;
-  };
-
   const initialFormData = (): ProjectFormData => ({
     name: deployedProject?.name ?? "",
     description: deployedProject?.description ?? "",
     clone_url: deployedProject?.clone_url ?? "",
     branch: deployedProject?.default_branch ?? "",
-    port: getAvailablePortNumber(projects),
     typescript: false,
     type: "react",
     build_script: "npm run build",
@@ -682,7 +678,6 @@ const DeploymentProjectForm = () => {
               run_script: formData.run_script.trim(),
               build_script: formData.build_script.trim(),
             }),
-        port: getAvailablePortNumber(projects as ProjectData[]),
         main_dir: formData.main_dir.trim(),
         package_manager: formData.package_manager.toLowerCase().trim(),
         environments: validEnvs,
@@ -691,6 +686,7 @@ const DeploymentProjectForm = () => {
       };
 
       await handleDeploy(deployPayload);
+      void refreshProjects();
     } catch (error) {
       setErrors({
         submit:
@@ -1307,6 +1303,9 @@ const DeploymentProjectForm = () => {
                       } ${isDeploying ? "opacity-50" : ""} ${editConfig ? "focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none" : ""}`}
                       placeholder="npm start"
                     />
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      ProdPilot assigns an available port on the deployment machine and supplies it as the PORT environment variable.
+                    </p>
                     {errors.runScript && (
                       <p className="mt-1.5 text-xs sm:text-sm text-red-600 flex items-center gap-1">
                         <AlertCircle size={14} className="flex-shrink-0" />
@@ -1541,7 +1540,7 @@ const DeploymentProjectForm = () => {
 API_KEY=your_api_key_here
 DATABASE_URL=postgresql://user:pass@localhost:5432/db
 NODE_ENV=production
-PORT=3000
+LOG_LEVEL=info
 
 # Comments are ignored
 export NEXT_PUBLIC_API_URL="https://api.example.com"`}

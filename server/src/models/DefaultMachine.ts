@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document } from "mongoose";
 
-import type { MachineAuthType } from "./Machine";
+import { SpecsSchema, type IMachineSpecs, type MachineAuthType } from "./Machine";
 
 export interface IDefaultMachine extends Document {
   key: string;
@@ -14,6 +14,8 @@ export interface IDefaultMachine extends Document {
   scripts_path: string;
   updated_by_username?: string;
   tested_at?: Date;
+  prepared_at?: Date;
+  specs?: IMachineSpecs;
   last_error?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -46,6 +48,8 @@ const DefaultMachineSchema = new Schema<IDefaultMachine>(
     },
     updated_by_username: { type: String, trim: true },
     tested_at: { type: Date },
+    prepared_at: { type: Date },
+    specs: { type: SpecsSchema },
     last_error: { type: String },
   },
   { timestamps: true },
